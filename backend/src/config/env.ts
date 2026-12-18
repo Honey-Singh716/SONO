@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 export interface AppConfig {
   nodeEnv: string;
@@ -81,6 +81,55 @@ function resolveLocalWhisperPython(): string {
   return candidates[0];
 }
 
+/** True when the directory can be created and written to. */
+function isWritableDir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = join(dir, `.sono-write-test-${process.pid}`);
+    writeFileSync(probe, 'ok');
+    rmSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pick a writable data directory.
+ *
+ * - DATA_DIR set and writable        → use it (e.g. Render persistent disk).
+ * - DATA_DIR set but NOT writable    → fall through with a warning. This is
+ *   what happens on Render Free when DATA_DIR=/var/data but no disk is
+ *   attached: /var/data is root-owned and mkdir fails with EACCES.
+ * - DATA_DIR unset, production       → /tmp/sono-data. NOTE: /tmp is
+ *   EPHEMERAL on Render Free — databases, uploads and transcription audio
+ *   stored there are erased on every restart/redeploy. Attach a paid
+ *   Persistent Disk and set DATA_DIR to its mount path for durability.
+ * - DATA_DIR unset, development      → <cwd>/data (unchanged local behavior).
+ */
+function resolveDataDir(isProd: boolean): string {
+  const candidates: string[] = [];
+  const explicit = process.env.DATA_DIR?.trim();
+  if (explicit) candidates.push(resolve(explicit));
+  candidates.push(isProd ? '/tmp/sono-data' : resolve(process.cwd(), 'data'));
+
+  for (const dir of candidates) {
+    if (isWritableDir(dir)) {
+      if (dir !== candidates[0]) {
+        console.warn(
+          `[config] DATA_DIR "${explicit}" is not writable; falling back to ${dir}. `
+          + 'Data stored here may not survive restarts.',
+        );
+      }
+      return dir;
+    }
+  }
+  throw new Error(
+    `No writable data directory available (tried: ${candidates.join(', ')}). `
+    + 'Set DATA_DIR to a writable path or check filesystem permissions.',
+  );
+}
+
 function resolveTranscriptionProvider(raw: string | undefined): 'auto' | 'local' | 'groq' {
   const val = raw?.trim().toLowerCase();
   if (val === 'local' || val === 'groq') return val;
@@ -112,12 +161,7 @@ export function loadConfig(): AppConfig {
     .filter(Boolean);
 
   const legacyDb = process.env.SONGWRAP_DB_PATH?.trim();
-  // DATA_DIR is the single knob for persistent storage on hosts like Render:
-  // point it at the mounted disk (e.g. /var/data) and databases, uploads and
-  // transcription audio all land there unless overridden individually.
-  const dataDir = process.env.DATA_DIR?.trim()
-    ? resolve(process.env.DATA_DIR.trim())
-    : resolve(process.cwd(), 'data');
+  const dataDir = resolveDataDir(isProd);
   const universalDbPath = resolveDbPath(
     process.env.SONGWRAP_UNIVERSAL_DB_PATH,
     legacyDb,
