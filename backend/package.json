@@ -6,6 +6,10 @@
   "engines": {
     "node": ">=22.13.0"
   },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "~7.0.2"
+  },
   "scripts": {
     "dev": "node --experimental-strip-types --env-file-if-exists=../.env --env-file-if-exists=../.env.local src/server.ts",
     "start": "node --experimental-strip-types --env-file-if-exists=../.env --env-file-if-exists=../.env.local src/server.ts",
