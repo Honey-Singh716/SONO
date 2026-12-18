@@ -47,6 +47,20 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function serverPort(): number {
+  // Render injects PORT; API_PORT remains the local-dev override.
+  const raw = process.env.PORT?.trim() || process.env.API_PORT?.trim();
+  if (!raw) return 4174;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
+    throw new Error(
+      `Invalid ${process.env.PORT?.trim() ? 'PORT' : 'API_PORT'} value "${raw}" — `
+      + 'must be an integer between 1 and 65535.',
+    );
+  }
+  return parsed;
+}
+
 function boolFlag(value: string | undefined, fallback: boolean): boolean {
   if (value == null || value.trim() === '') return fallback;
   return value.trim().toLowerCase() === 'true';
@@ -73,12 +87,17 @@ function resolveTranscriptionProvider(raw: string | undefined): 'auto' | 'local'
   return 'auto';
 }
 
-function resolveDbPath(explicit: string | undefined, legacyEnv: string | undefined, defaultRel: string): string {
+function resolveDbPath(
+  explicit: string | undefined,
+  legacyEnv: string | undefined,
+  defaultName: string,
+  dataDir: string,
+): string {
   if (explicit?.trim()) {
     return explicit.trim() === ':memory:' ? ':memory:' : resolve(explicit.trim());
   }
   if (legacyEnv?.trim() === ':memory:') return ':memory:';
-  return resolve(process.cwd(), defaultRel);
+  return resolve(dataDir, defaultName);
 }
 
 export function loadConfig(): AppConfig {
@@ -93,15 +112,23 @@ export function loadConfig(): AppConfig {
     .filter(Boolean);
 
   const legacyDb = process.env.SONGWRAP_DB_PATH?.trim();
+  // DATA_DIR is the single knob for persistent storage on hosts like Render:
+  // point it at the mounted disk (e.g. /var/data) and databases, uploads and
+  // transcription audio all land there unless overridden individually.
+  const dataDir = process.env.DATA_DIR?.trim()
+    ? resolve(process.env.DATA_DIR.trim())
+    : resolve(process.cwd(), 'data');
   const universalDbPath = resolveDbPath(
     process.env.SONGWRAP_UNIVERSAL_DB_PATH,
     legacyDb,
-    'data/universal-catalog.sqlite',
+    'universal-catalog.sqlite',
+    dataDir,
   );
   const privateDbPath = resolveDbPath(
     process.env.SONGWRAP_PRIVATE_DB_PATH,
     legacyDb,
-    'data/private-users.sqlite',
+    'private-users.sqlite',
+    dataDir,
   );
 
   const maxFileMbBytes = process.env.TRANSCRIPTION_MAX_FILE_MB
@@ -115,14 +142,23 @@ export function loadConfig(): AppConfig {
   return {
     nodeEnv,
     isProd,
-    host: process.env.API_HOST?.trim() || '127.0.0.1',
-    port: positiveInt(process.env.API_PORT, 4174),
+    host: process.env.API_HOST?.trim() || (isProd ? '0.0.0.0' : '127.0.0.1'),
+    port: serverPort(),
     frontendOrigins,
     universalDbPath,
     privateDbPath,
-    legacyDbPath: resolve(process.cwd(), legacyDb && legacyDb !== ':memory:' ? legacyDb : 'data/songwrap.sqlite'),
-    storageDir: resolve(process.cwd(), process.env.SONGWRAP_STORAGE_DIR?.trim() || 'data/storage'),
-    audioDir: resolve(process.cwd(), process.env.SONGWRAP_AUDIO_DIR?.trim() || 'data/lyrics-audio'),
+    legacyDbPath: resolve(
+      process.cwd(),
+      legacyDb && legacyDb !== ':memory:' ? legacyDb : resolve(dataDir, 'songwrap.sqlite'),
+    ),
+    storageDir: resolve(
+      process.cwd(),
+      process.env.SONGWRAP_STORAGE_DIR?.trim() || resolve(dataDir, 'storage'),
+    ),
+    audioDir: resolve(
+      process.cwd(),
+      process.env.SONGWRAP_AUDIO_DIR?.trim() || resolve(dataDir, 'lyrics-audio'),
+    ),
     sessionTtlMs: positiveInt(process.env.SESSION_TTL_DAYS, 30) * 24 * 60 * 60 * 1000,
     sessionCookieName: 'sw_session',
     jamendoClientId: process.env.JAMENDO_CLIENT_ID?.trim() || '',

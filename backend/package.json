@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "node --experimental-strip-types --env-file-if-exists=../.env --env-file-if-exists=../.env.local src/server.ts",
     "start": "node --experimental-strip-types --env-file-if-exists=../.env --env-file-if-exists=../.env.local src/server.ts",

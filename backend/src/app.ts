@@ -31,6 +31,13 @@ export function createAppHandler(catalog = new CatalogService()) {
 
     try {
       const url = new URL(request.url || '/', `http://${config.host}:${config.port}`);
+
+      // Minimal liveness probe for platform health checks (Render etc.).
+      if (request.method === 'GET' && url.pathname === '/health') {
+        sendJson(response, 200, { ok: true });
+        return;
+      }
+
       const rawSegments = url.pathname.split('/').filter(Boolean);
       const segments = rawSegments.map(decodeSegment);
 
