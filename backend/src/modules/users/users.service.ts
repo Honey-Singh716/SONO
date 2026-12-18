@@ -3,7 +3,7 @@ import { store } from '../../database/userStore.ts';
 import { DEFAULT_SETTINGS } from '../../../../shared/constants/index.ts';
 import type { AuthUser, Playlist, Settings, Track, UserStateBundle, VisualPreset } from '../../../../shared/types/index.ts';
 import { listLikedTrackIds, listRecentHistoryIds, listUserCatalogTracks, upsertUserCatalogTracks } from '../library/library.service.ts';
-import { createUserPlaylist, listUserPlaylists } from '../playlists/playlists.service.ts';
+import { addTracksToPlaylist, createUserPlaylist, listUserPlaylists } from '../playlists/playlists.service.ts';
 import { listUserPrivateTracks } from '../uploads/uploads.service.ts';
 
 export async function getUserStateBundle(user: AuthUser): Promise<UserStateBundle> {
@@ -126,7 +126,7 @@ export async function migrateLocalBrowserState(
     queueIndex?: number;
   },
 ): Promise<void> {
-  if (payload.settings || payload.queueIds) {
+  if ((payload.settings || payload.queueIds) && await preferencesUntouched(userId)) {
     await updateUserPreferences(userId, {
       settings: payload.settings,
       queueIds: payload.queueIds,
@@ -140,6 +140,12 @@ export async function migrateLocalBrowserState(
     for (const pl of payload.playlists.slice(0, 100)) {
       if (!pl?.name) continue;
       try {
+        const existing = (await listUserPlaylists(userId)).find((item) => item.id === pl.id);
+        if (existing) {
+          const missing = (pl.trackIds ?? []).filter((id) => !existing.trackIds.includes(id));
+          if (missing.length) await addTracksToPlaylist(userId, existing.id, missing);
+          continue;
+        }
         await createUserPlaylist(userId, {
           id: pl.id,
           name: pl.name,
@@ -169,10 +175,25 @@ export async function migrateLocalBrowserState(
     }
   }
   if (Array.isArray(payload.presets)) {
+    const existingIds = new Set((await listUserPresets(userId)).map((preset) => preset.id));
     for (const preset of payload.presets.slice(0, 50)) {
-      if (preset?.name) await saveUserPreset(userId, preset);
+      if (!preset?.name || (preset.id && existingIds.has(preset.id))) continue;
+      await saveUserPreset(userId, preset);
     }
   }
+}
+
+async function preferencesUntouched(userId: string): Promise<boolean> {
+  const pref = await store.getPreferences(userId);
+  if (!pref?.settings_json) return true;
+  let settings: Partial<Settings> = {};
+  let queue: unknown = [];
+  try { settings = JSON.parse(pref.settings_json) as Partial<Settings>; } catch { return false; }
+  try { queue = JSON.parse(pref.queue_ids_json ?? '[]'); } catch { return false; }
+  if (Array.isArray(queue) && queue.length > 0) return false;
+  const merged = { ...DEFAULT_SETTINGS, ...settings };
+  return (Object.keys(DEFAULT_SETTINGS) as Array<keyof Settings>)
+    .every((key) => merged[key] === DEFAULT_SETTINGS[key]);
 }
 
 function sanitizeSettingsPatch(patch: Partial<Settings>): Partial<Settings> {

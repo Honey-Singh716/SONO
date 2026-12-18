@@ -168,6 +168,17 @@ alter table public.playlist_tracks enable row level security;
 alter table public.storage_quotas enable row level security;
 
 -- ---------------------------------------------------------------------------
+-- Grants: the backend connects as service_role, which bypasses RLS but still
+-- needs table privileges. Without these, every query fails with
+-- "permission denied for table ...".
+-- ---------------------------------------------------------------------------
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
+
+-- ---------------------------------------------------------------------------
 -- Storage buckets (private). Uncomment after review if your Supabase plan
 -- allows creating buckets via SQL; otherwise create them in Dashboard →
 -- Storage as PRIVATE buckets named sono-audio and sono-artwork.

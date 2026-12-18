@@ -42,13 +42,13 @@ export async function mediaPut(storageKey: string, data: Buffer, contentType: st
     const sb = requireSupabase();
     const { error } = await sb.storage
       .from(bucketForKey(storageKey))
-      .upload(storageKey, data, { contentType, upsert: false });
+      .upload(storageKey, data, { contentType, upsert: true });
     if (error) throw new Error(`Storage upload failed: ${error.message}`);
     return;
   }
   const filePath = localPathForKey(storageKey);
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, data, { flag: 'wx' });
+  writeFileSync(filePath, data);
 }
 
 /** Fetch a whole object into memory (transcription, artwork reads). */

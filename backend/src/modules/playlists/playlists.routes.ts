@@ -7,6 +7,7 @@ import {
   deleteUserPlaylist,
   listUserPlaylists,
   removeTracksFromPlaylist,
+  reorderPlaylistByIds,
   reorderPlaylistTracks,
   updateUserPlaylist,
 } from './playlists.service.ts';
@@ -59,6 +60,7 @@ export async function handlePlaylistRoutes(
       description?: string;
       artwork?: string;
       favorite?: boolean;
+      expectedUpdatedAt?: number;
     }>(request, config.maxUploadArtworkBytes * 2);
     const playlist = await updateUserPlaylist(ctx.user.id, playlistId, body);
     sendJson(response, 200, { playlist });
@@ -74,27 +76,31 @@ export async function handlePlaylistRoutes(
 
   if (sub === 'tracks') {
     if (method === 'POST') {
-      const body = await readJsonBody<{ trackIds?: string[] }>(request);
+      const body = await readJsonBody<{ trackIds?: string[]; expectedUpdatedAt?: number }>(request);
       const trackIds = Array.isArray(body.trackIds) ? body.trackIds : [];
-      const playlist = await addTracksToPlaylist(ctx.user.id, playlistId, trackIds);
+      const playlist = await addTracksToPlaylist(ctx.user.id, playlistId, trackIds, body.expectedUpdatedAt);
       sendJson(response, 200, { playlist });
       return true;
     }
     if (method === 'DELETE') {
-      const body = await readJsonBody<{ trackIds?: string[] }>(request);
+      const body = await readJsonBody<{ trackIds?: string[]; expectedUpdatedAt?: number }>(request);
       const trackIds = Array.isArray(body.trackIds) ? body.trackIds : [];
-      const playlist = await removeTracksFromPlaylist(ctx.user.id, playlistId, trackIds);
+      const playlist = await removeTracksFromPlaylist(ctx.user.id, playlistId, trackIds, body.expectedUpdatedAt);
       sendJson(response, 200, { playlist });
       return true;
     }
   }
 
   if (sub === 'reorder' && method === 'POST') {
-    const body = await readJsonBody<{ from?: number; to?: number }>(request);
-    if (!Number.isInteger(body.from) || !Number.isInteger(body.to)) {
-      throw new ApiError(400, 'Reorder indices must be integers.', 'invalid_reorder');
-    }
-    const playlist = await reorderPlaylistTracks(ctx.user.id, playlistId, body.from!, body.to!);
+    const body = await readJsonBody<{ from?: number; to?: number; trackIds?: string[]; expectedUpdatedAt?: number }>(request);
+    const playlist = Array.isArray(body.trackIds)
+      ? await reorderPlaylistByIds(ctx.user.id, playlistId, body.trackIds, body.expectedUpdatedAt)
+      : await (async () => {
+        if (!Number.isInteger(body.from) || !Number.isInteger(body.to)) {
+          throw new ApiError(400, 'Reorder indices must be integers.', 'invalid_reorder');
+        }
+        return reorderPlaylistTracks(ctx.user.id, playlistId, body.from!, body.to!, body.expectedUpdatedAt);
+      })();
     sendJson(response, 200, { playlist });
     return true;
   }

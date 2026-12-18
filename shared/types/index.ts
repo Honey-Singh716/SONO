@@ -39,6 +39,7 @@ export interface Track {
   artist: string;
   album?: string;
   year?: string;
+  genre?: string;
   format?: string;
   src: string;
   artwork: string;
@@ -61,6 +62,8 @@ export interface Track {
   style?: StyleId;
   favorite?: boolean;
   source?: 'demo' | 'upload' | 'library';
+  /** Local copy kept until the server confirms the upload. */
+  pendingUpload?: boolean;
   blobKey?: string;
   artKey?: string;
   createdAt?: number;

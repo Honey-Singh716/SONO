@@ -20,6 +20,7 @@ export interface CreateUploadInput {
   artist: string;
   album?: string;
   year?: string;
+  genre?: string;
   duration?: number;
   waveform?: number[];
   style?: StyleId;
@@ -122,6 +123,9 @@ export async function createPrivateUpload(
     lyrics_meta_json: meta.lyricsMeta ? JSON.stringify(meta.lyricsMeta) : null,
     lyrics_text: meta.lyricsText?.slice(0, 100_000) ?? null,
     lyrics_offset: Number.isFinite(meta.lyricsOffset) ? meta.lyricsOffset! : 0,
+    genre: meta.genre?.trim().slice(0, 80) || null,
+    source_type: 'upload',
+    metadata_status: meta.lyricsStatus ?? (meta.lyrics?.length ? 'ready' : 'pending'),
     created_at: createdAt,
     updated_at: now,
   };
@@ -400,6 +404,7 @@ function rowToTrack(row: TrackRow, lyricsRow?: TrackLyricsRow): Track {
     style: (row.style as StyleId) || 'cinematic',
     favorite: Number(row.favorite) === 1 || row.favorite === true,
     source: 'upload',
+    genre: row.genre ?? undefined,
     createdAt: row.created_at,
   };
 }

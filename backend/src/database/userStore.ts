@@ -1,3 +1,5 @@
+import { config } from '../config/env.ts';
+import { ApiError } from '../utils/http.ts';
 import { privateDb } from './privateDb.ts';
 import { requireSupabase, supabaseEnabled } from './supabase.ts';
 import type { Playlist, Track, VisualPreset } from '../../../shared/types/index.ts';
@@ -37,6 +39,9 @@ export interface TrackRow {
   lyrics_meta_json: string | null;
   lyrics_text: string | null;
   lyrics_offset: number;
+  genre: string | null;
+  source_type: string;
+  metadata_status: string;
   created_at: number;
   updated_at: number;
 }
@@ -57,6 +62,7 @@ export interface PrefRow {
   settings_json: string | null;
   queue_ids_json: string | null;
   queue_index: number | null;
+  updated_at?: number;
 }
 
 export interface PresetRow {
@@ -97,7 +103,7 @@ const sqlite = {
 
   async getPreferences(userId: string): Promise<PrefRow | null> {
     const row = privateDb.prepare(
-      'SELECT settings_json, queue_ids_json, queue_index FROM user_preferences WHERE user_id = ?',
+      'SELECT settings_json, queue_ids_json, queue_index, updated_at FROM user_preferences WHERE user_id = ?',
     ).get(userId) as PrefRow | undefined;
     return row ?? null;
   },
@@ -180,14 +186,16 @@ const sqlite = {
         audio_storage_key, audio_mime, audio_bytes,
         artwork_storage_key, artwork_mime, artwork_bytes,
         style, favorite, lyrics_status, lyrics_meta_json, lyrics_text, lyrics_offset,
+        genre, source_type, metadata_status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.id, row.user_id, row.title, row.artist, row.album, row.year, row.format,
       row.duration, row.waveform_json, row.audio_storage_key, row.audio_mime, row.audio_bytes,
       row.artwork_storage_key, row.artwork_mime, row.artwork_bytes,
       row.style, row.favorite ? 1 : 0, row.lyrics_status, row.lyrics_meta_json,
-      row.lyrics_text, row.lyrics_offset, row.created_at, row.updated_at,
+      row.lyrics_text, row.lyrics_offset, row.genre, row.source_type || 'upload', row.metadata_status || 'ready',
+      row.created_at, row.updated_at,
     );
   },
 
@@ -537,7 +545,7 @@ const supabase = {
 
   async getPreferences(userId: string): Promise<PrefRow | null> {
     const { data, error } = await sb().from('user_preferences')
-      .select('settings_json, queue_ids_json, queue_index')
+      .select('settings_json, queue_ids_json, queue_index, updated_at')
       .eq('user_id', userId).maybeSingle();
     throwIfError(error, 'getPreferences');
     return (data as PrefRow | null) ?? null;
@@ -622,10 +630,23 @@ const supabase = {
   },
 
   async insertPrivateTrack(row: TrackRow): Promise<void> {
-    const { error } = await sb().from('user_tracks').insert({
+    const payload: Record<string, unknown> = {
       ...row,
       favorite: Boolean(row.favorite),
-    });
+      source_type: row.source_type || 'upload',
+      metadata_status: row.metadata_status || 'ready',
+    };
+    if (!(await trackExtraColumns())) {
+      delete payload.genre;
+      delete payload.source_type;
+      delete payload.metadata_status;
+    }
+    const { error } = await sb().from('user_tracks').insert(payload);
+    if (error && /duplicate|unique|23505/i.test(error.message)) {
+      const owner = await supabase.findTrackOwner(row.id);
+      if (owner?.user_id === row.user_id) return;
+      throw new Error('Supabase insertPrivateTrack: track id belongs to another account');
+    }
     throwIfError(error, 'insertPrivateTrack');
   },
 
@@ -882,22 +903,68 @@ const supabase = {
   },
 
   async addQuota(userId: string, bytes: number, now: number): Promise<void> {
-    // Read-modify-write; single-user-per-request so races are unlikely.
-    const row = await supabase.getQuota(userId);
-    if (!row) return;
-    const { error } = await sb().from('storage_quotas')
-      .update({ used_bytes: row.used_bytes + bytes, updated_at: now }).eq('user_id', userId);
-    throwIfError(error, 'addQuota');
+    await adjustQuota(userId, bytes, now);
   },
 
   async releaseQuota(userId: string, bytes: number, now: number): Promise<void> {
-    const row = await supabase.getQuota(userId);
-    if (!row) return;
-    const { error } = await sb().from('storage_quotas')
-      .update({ used_bytes: Math.max(0, row.used_bytes - bytes), updated_at: now }).eq('user_id', userId);
-    throwIfError(error, 'releaseQuota');
+    await adjustQuota(userId, -bytes, now);
   },
 };
+
+let extraColumns: boolean | null = null;
+
+/** True once migration 0002 columns exist. Cached so uploads stay compatible before it is applied. */
+async function trackExtraColumns(): Promise<boolean> {
+  if (extraColumns != null) return extraColumns;
+  const { error } = await sb().from('user_tracks').select('genre').limit(1);
+  extraColumns = !error;
+  return extraColumns;
+}
+
+async function adjustQuota(userId: string, delta: number, now: number): Promise<void> {
+  const { error } = await sb().rpc('adjust_storage_quota', {
+    p_user_id: userId,
+    p_delta: delta,
+    p_now: now,
+  });
+  if (!error) return;
+  const row = await supabase.getQuota(userId);
+  if (!row) return;
+  const { error: updateError } = await sb().from('storage_quotas')
+    .update({ used_bytes: Math.max(0, row.used_bytes + delta), updated_at: now })
+    .eq('user_id', userId);
+  throwIfError(updateError, 'adjustQuota');
+}
+
+const mirroredAccounts = new Set<string>();
+
+/**
+ * Idempotently map the verified SQLite user UUID onto exactly one sono_users row.
+ * Awaited before login returns and before every private library request, so a
+ * library write cannot race ahead of account creation.
+ */
+export async function ensureCloudAccount(user: {
+  id: string;
+  phone: string;
+  displayName: string | null;
+  createdAt: number;
+}): Promise<void> {
+  if (!supabaseEnabled) return;
+  const cacheKey = `${user.id}\0${user.phone}`;
+  if (mirroredAccounts.has(cacheKey)) return;
+  try {
+    await supabase.ensureAccount(user);
+    await supabase.ensureQuotaRow(user.id, config.userQuotaBytes, Date.now());
+    mirroredAccounts.add(cacheKey);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new ApiError(
+      503,
+      `Cloud library is temporarily unavailable. Your account was not changed. ${message}`,
+      'cloud_unavailable',
+    );
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Public API                                                          */

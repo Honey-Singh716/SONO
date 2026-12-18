@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { config } from '../../config/env.ts';
 import { auditSecurityEvent, privateDb } from '../../database/privateDb.ts';
-import { store, isSupabaseBackend } from '../../database/userStore.ts';
-import { logWarn } from '../../utils/logger.ts';
+import { ensureCloudAccount } from '../../database/userStore.ts';
 import { generateOpaqueToken, hashPin, sha256Hex, verifyPinHash } from '../../security/crypto.ts';
 import { ApiError } from '../../utils/http.ts';
 import type { AuthUser } from '../../../../shared/types/index.ts';
@@ -43,7 +42,7 @@ export function checkPhoneExists(rawPhone: string): boolean {
   return !!row;
 }
 
-export function registerUser(
+export async function registerUser(
   rawPhone: string,
   pin: string,
   displayName: string | undefined,
@@ -90,7 +89,7 @@ export function registerUser(
   }
 
   const { sessionToken, csrfToken } = createSession(userId, meta);
-  mirrorAccountToSupabase({ id: userId, phone, displayName: cleanName, createdAt: now });
+  await ensureCloudAccount({ id: userId, phone, displayName: cleanName, createdAt: now });
   auditSecurityEvent('auth_register', userId, meta.ip, { phoneMasked: maskPhone(phone) });
   return {
     user: { id: userId, phone, displayName: cleanName, createdAt: now },
@@ -99,7 +98,7 @@ export function registerUser(
   };
 }
 
-export function loginUser(
+export async function loginUser(
   rawPhone: string,
   pin: string,
   meta: { ip: string; userAgent?: string },
@@ -147,7 +146,7 @@ export function loginUser(
   `).run(now, row.id);
 
   const { sessionToken, csrfToken } = createSession(row.id, meta);
-  mirrorAccountToSupabase({
+  await ensureCloudAccount({
     id: row.id,
     phone: row.phone,
     displayName: row.display_name,
@@ -205,19 +204,6 @@ export function buildSessionCookie(sessionToken: string, maxAgeSeconds: number):
   ];
   if (config.isProd) parts.push('Secure');
   return parts.join('; ');
-}
-
-/**
- * Mirror the verified account into Supabase `sono_users` so the permanent
- * internal UUID owns all cloud records. Fire-and-forget: auth must never
- * fail because the mirror is unavailable; the upsert self-heals on the
- * next login.
- */
-function mirrorAccountToSupabase(user: { id: string; phone: string; displayName: string | null; createdAt: number }): void {
-  if (!isSupabaseBackend()) return;
-  void store.ensureAccount(user).catch((error) => {
-    logWarn('auth', 'Failed to mirror account to Supabase', { error: String(error) });
-  });
 }
 
 function maskPhone(phone: string): string {

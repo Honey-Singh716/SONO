@@ -63,9 +63,9 @@ export async function createUserPlaylist(
 export async function updateUserPlaylist(
   userId: string,
   playlistId: string,
-  patch: Partial<Pick<Playlist, 'name' | 'description' | 'artwork' | 'favorite'>>,
+  patch: Partial<Pick<Playlist, 'name' | 'description' | 'artwork' | 'favorite'>> & { expectedUpdatedAt?: number },
 ): Promise<Playlist> {
-  const row = await requireOwnedPlaylist(userId, playlistId);
+  const row = await requireOwnedPlaylist(userId, playlistId, patch.expectedUpdatedAt);
   const now = Date.now();
   const name = patch.name !== undefined ? patch.name.trim().slice(0, 120) : row.name;
   if (!name) throw new ApiError(400, 'Playlist name cannot be empty.', 'invalid_name');
@@ -88,8 +88,8 @@ export async function deleteUserPlaylist(userId: string, playlistId: string): Pr
   return store.deletePlaylist(userId, playlistId);
 }
 
-export async function addTracksToPlaylist(userId: string, playlistId: string, trackIds: string[]): Promise<Playlist> {
-  await requireOwnedPlaylist(userId, playlistId);
+export async function addTracksToPlaylist(userId: string, playlistId: string, trackIds: string[], expectedUpdatedAt?: number): Promise<Playlist> {
+  await requireOwnedPlaylist(userId, playlistId, expectedUpdatedAt);
   const allowed = await filterAllowedTrackIds(userId, trackIds);
   if (allowed.length) {
     const maxPos = await store.maxPlaylistPosition(playlistId);
@@ -102,15 +102,21 @@ export async function addTracksToPlaylist(userId: string, playlistId: string, tr
   return playlists.find((p) => p.id === playlistId)!;
 }
 
-export async function removeTracksFromPlaylist(userId: string, playlistId: string, trackIds: string[]): Promise<Playlist> {
-  await requireOwnedPlaylist(userId, playlistId);
+export async function removeTracksFromPlaylist(userId: string, playlistId: string, trackIds: string[], expectedUpdatedAt?: number): Promise<Playlist> {
+  await requireOwnedPlaylist(userId, playlistId, expectedUpdatedAt);
   await store.deletePlaylistTracks(playlistId, trackIds, Date.now());
   const playlists = await listUserPlaylists(userId);
   return playlists.find((p) => p.id === playlistId)!;
 }
 
-export async function reorderPlaylistTracks(userId: string, playlistId: string, from: number, to: number): Promise<Playlist> {
-  await requireOwnedPlaylist(userId, playlistId);
+export async function reorderPlaylistTracks(
+  userId: string,
+  playlistId: string,
+  from: number,
+  to: number,
+  expectedUpdatedAt?: number,
+): Promise<Playlist> {
+  await requireOwnedPlaylist(userId, playlistId, expectedUpdatedAt);
   const ids = await store.listPlaylistTrackIds(playlistId);
   if (from < 0 || from >= ids.length || to < 0 || to >= ids.length || from === to) {
     const playlists = await listUserPlaylists(userId);
@@ -118,14 +124,37 @@ export async function reorderPlaylistTracks(userId: string, playlistId: string, 
   }
   const [moved] = ids.splice(from, 1);
   ids.splice(to, 0, moved);
-  await store.reorderPlaylistTracks(playlistId, ids, Date.now());
+  return replacePlaylistOrder(userId, playlistId, ids);
+}
+
+/** Persist an explicit track-id order. The id set must match the playlist; order is the source of truth. */
+export async function reorderPlaylistByIds(
+  userId: string,
+  playlistId: string,
+  orderedTrackIds: string[],
+  expectedUpdatedAt?: number,
+): Promise<Playlist> {
+  await requireOwnedPlaylist(userId, playlistId, expectedUpdatedAt);
+  const current = await store.listPlaylistTrackIds(playlistId);
+  const same = current.length === orderedTrackIds.length
+    && current.every((id) => orderedTrackIds.includes(id))
+    && new Set(orderedTrackIds).size === orderedTrackIds.length;
+  if (!same) throw new ApiError(409, 'Playlist tracks changed on another device. Refresh and try again.', 'conflict');
+  return replacePlaylistOrder(userId, playlistId, orderedTrackIds);
+}
+
+async function replacePlaylistOrder(userId: string, playlistId: string, orderedTrackIds: string[]): Promise<Playlist> {
+  await store.reorderPlaylistTracks(playlistId, orderedTrackIds, Date.now());
   const playlists = await listUserPlaylists(userId);
   return playlists.find((p) => p.id === playlistId)!;
 }
 
-async function requireOwnedPlaylist(userId: string, playlistId: string): Promise<PlaylistRow> {
+async function requireOwnedPlaylist(userId: string, playlistId: string, expectedUpdatedAt?: number): Promise<PlaylistRow> {
   const row = await store.getPlaylistRow(userId, playlistId);
   if (!row) throw new ApiError(404, 'Playlist not found.', 'not_found');
+  if (typeof expectedUpdatedAt === 'number' && Number(row.updated_at) !== expectedUpdatedAt) {
+    throw new ApiError(409, 'Playlist was updated on another device. Refresh and try again.', 'conflict');
+  }
   return row;
 }
 

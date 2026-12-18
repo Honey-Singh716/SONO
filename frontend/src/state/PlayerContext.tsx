@@ -30,7 +30,7 @@ import {
   updatePrivateTrackApi,
   uploadPrivateTrackApi,
 } from '../services/userApi';
-import type { AudioState, LyricLine, Playlist, Settings, Track, VisualPreset } from '../types';
+import type { AudioState, LyricLine, Playlist, Settings, Track, UserStateBundle, VisualPreset } from '../types';
 
 export interface UploadItem {
   file: File;
@@ -171,6 +171,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const hydratedServerRef = useRef(false);
+  const syncEpoch = useRef(0);
 
   const registerObjectUrl = useCallback((url: string) => {
     if (url.startsWith('blob:')) objectUrlsRef.current.add(url);
@@ -197,18 +198,82 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const applyServerBundle = useCallback((bundle: UserStateBundle) => {
+    const likedSet = new Set(bundle.likedTrackIds);
+    const serverIds = new Set(bundle.tracks.map((track) => track.id));
+    const pending = store.tracks.get().filter((track) => (
+      !isDemoTrack(track) && !!track.blobKey && !serverIds.has(track.id)
+    )).map((track) => ({ ...track, pendingUpload: true }));
+    hydratedServerRef.current = true;
+    setSettings({ ...DEFAULT_SETTINGS, ...bundle.settings });
+    setTracks([
+      ...pending,
+      ...bundle.tracks.map((track) => ({ ...track, favorite: track.favorite || likedSet.has(track.id) })),
+    ]);
+    setCatalogTracks(bundle.catalogTracks.map((track) => ({ ...track, favorite: likedSet.has(track.id) })));
+    setPlaylists(bundle.playlists);
+    setCatalogFavoriteIds(bundle.likedTrackIds);
+    setRecentIds(bundle.recentIds);
+    setPresets(bundle.presets);
+    setQueueIds(bundle.queueIds);
+    setQueueIndex(Math.min(bundle.queueIndex, Math.max(0, bundle.queueIds.length - 1)));
+  }, []);
+
+  const refreshServerState = useCallback(async () => {
+    const epoch = ++syncEpoch.current;
+    const bundle = await fetchUserState();
+    if (epoch !== syncEpoch.current) return;
+    applyServerBundle(bundle);
+  }, [applyServerBundle]);
+
   // Load private user state from backend DB + migrate legacy browser state if present
   useEffect(() => {
     let cancelled = false;
+    const epoch = ++syncEpoch.current;
     (async () => {
       try {
         let bundle = await fetchUserState();
-        if (cancelled) return;
+        if (cancelled || epoch !== syncEpoch.current) return;
 
-        const migrationKey = scopedKey('sw:migratedV1');
-        const alreadyMigrated = localStorage.getItem(migrationKey) === '1';
-        if (!alreadyMigrated) {
-          const localTracks = store.tracks.get().filter((track) => !isDemoTrack(track));
+        const localTracks = store.tracks.get().filter((track) => !isDemoTrack(track));
+        const serverTrackIds = new Set(bundle.tracks.map((t) => t.id));
+        for (const lt of localTracks) {
+          if (serverTrackIds.has(lt.id) || !lt.blobKey) continue;
+          try {
+            const audioBlob = await idbGet(lt.blobKey);
+            if (!audioBlob || cancelled || epoch !== syncEpoch.current) continue;
+            let artDataUrl: string | undefined;
+            if (lt.artKey) {
+              const artBlob = await idbGet(lt.artKey);
+              if (artBlob) artDataUrl = await blobToDataUrl(artBlob);
+            }
+            await uploadPrivateTrackApi({
+              id: lt.id,
+              title: lt.title,
+              artist: lt.artist,
+              album: lt.album,
+              year: lt.year,
+              duration: lt.duration,
+              waveform: lt.waveform,
+              style: lt.style,
+              favorite: lt.favorite,
+              lyrics: lt.lyrics,
+              lyricsText: lt.lyricsText,
+              lyricsStatus: lt.lyricsStatus,
+              lyricsMeta: lt.lyricsMeta,
+              lyricsOffset: lt.lyricsOffset,
+              createdAt: lt.createdAt,
+            }, audioBlob, artDataUrl);
+            await idbDelete(lt.blobKey);
+            if (lt.artKey) await idbDelete(lt.artKey);
+            serverTrackIds.add(lt.id);
+          } catch {
+            // Keep the local blob. The next visit retries this id.
+          }
+        }
+
+        const metaKey = scopedKey('sw:migratedMetaV1');
+        if (localStorage.getItem(metaKey) !== '1') {
           const localPlaylists = store.playlists.get();
           const localCatalog = store.catalogTracks.get();
           const localFavs = store.catalogFavorites.get();
@@ -217,40 +282,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const localSettings = store.settings.get();
           const localQueue = store.queue.get().filter((id) => !id.startsWith('demo-'));
           const localQueueIdx = store.queueIndex.get();
-
-          const serverTrackIds = new Set(bundle.tracks.map((t) => t.id));
-          for (const lt of localTracks) {
-            if (serverTrackIds.has(lt.id) || !lt.blobKey) continue;
-            try {
-              const audioBlob = await idbGet(lt.blobKey);
-              if (!audioBlob || cancelled) continue;
-              let artDataUrl: string | undefined;
-              if (lt.artKey) {
-                const artBlob = await idbGet(lt.artKey);
-                if (artBlob) artDataUrl = await blobToDataUrl(artBlob);
-              }
-              await uploadPrivateTrackApi({
-                id: lt.id,
-                title: lt.title,
-                artist: lt.artist,
-                album: lt.album,
-                year: lt.year,
-                duration: lt.duration,
-                waveform: lt.waveform,
-                style: lt.style,
-                favorite: lt.favorite,
-                lyrics: lt.lyrics,
-                lyricsText: lt.lyricsText,
-                lyricsStatus: lt.lyricsStatus,
-                lyricsMeta: lt.lyricsMeta,
-                lyricsOffset: lt.lyricsOffset,
-                createdAt: lt.createdAt,
-              }, audioBlob, artDataUrl);
-            } catch {
-              // Skip unreadable legacy local track
-            }
-          }
-
           if (
             localPlaylists.length || localCatalog.length || localFavs.length
             || localRecent.length || localPresets.length || Object.keys(localSettings).length
@@ -271,33 +302,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           } else {
             bundle = await fetchUserState();
           }
-
-          if (!cancelled) {
-            try { localStorage.setItem(migrationKey, '1'); } catch { /* ignore */ }
+          if (!cancelled && epoch === syncEpoch.current) {
+            try { localStorage.setItem(metaKey, '1'); } catch { /* ignore */ }
           }
+        } else {
+          bundle = await fetchUserState();
         }
 
-        if (cancelled) return;
-        const likedSet = new Set(bundle.likedTrackIds);
-        const serverTracks = bundle.tracks.map((t) => ({
-          ...t,
-          favorite: t.favorite || likedSet.has(t.id),
-        }));
-        const serverCatalog = bundle.catalogTracks.map((t) => ({
-          ...t,
-          favorite: likedSet.has(t.id),
-        }));
-
-        hydratedServerRef.current = true;
-        setSettings({ ...DEFAULT_SETTINGS, ...bundle.settings });
-        setTracks(serverTracks);
-        setCatalogTracks(serverCatalog);
-        setPlaylists(bundle.playlists);
-        setCatalogFavoriteIds(bundle.likedTrackIds);
-        setRecentIds(bundle.recentIds);
-        setPresets(bundle.presets);
-        setQueueIds(bundle.queueIds);
-        setQueueIndex(Math.min(bundle.queueIndex, Math.max(0, bundle.queueIds.length - 1)));
+        if (cancelled || epoch !== syncEpoch.current) return;
+        applyServerBundle(bundle);
       } catch {
         // Fallback to local IndexedDB hydration if API is temporarily unreachable
         const localTracks = store.tracks.get().filter((track) => !isDemoTrack(track));
@@ -324,7 +337,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [registerObjectUrl]);
+  }, [applyServerBundle, registerObjectUrl]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !hydratedServerRef.current) return;
+      void refreshServerState().catch(() => { /* keep the last confirmed state */ });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refreshServerState]);
 
   useEffect(() => audioEngine.subscribe(setAudio), []);
 
@@ -416,10 +438,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     setCatalogTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 
-    if (!isCatalogTrack(id)) {
+    const local = store.tracks.get().find((track) => track.id === id);
+    if (!isCatalogTrack(id) && !local?.pendingUpload && !local?.blobKey) {
       const isTransientSearching = Object.keys(patch).length === 1 && patch.lyricsStatus === 'searching';
       if (!isTransientSearching) {
-        void updatePrivateTrackApi(id, patch).catch(() => { /* keep optimistic state */ });
+        void updatePrivateTrackApi(id, patch).then((saved) => {
+          setTracks((prev) => prev.map((track) => (track.id === id ? { ...track, ...saved } : track)));
+        }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
       }
     } else {
       if (patch.lyrics?.length) {
@@ -439,7 +464,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return prev;
       });
     }
-  }, []);
+  }, [refreshServerState]);
 
   const rememberCatalogTracks = useCallback((list: Track[]) => {
     const incoming = list.filter((track) => isCatalogTrack(track.id));
@@ -728,8 +753,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         track.id === id ? { ...track, favorite: willLike } : track
       )));
     }
-    void toggleLikedTrackApi(id, nextLiked).catch(() => { /* optimistic */ });
-  }, [catalogFavoriteIds]);
+    const epoch = syncEpoch.current;
+    void toggleLikedTrackApi(id, nextLiked).then((res) => {
+      if (epoch !== syncEpoch.current) return;
+      setCatalogFavoriteIds(res.trackIds);
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [catalogFavoriteIds, refreshServerState]);
 
   const toggleCatalogFavorite = useCallback((id: string) => {
     const willLike = !catalogFavoriteIds.includes(id);
@@ -737,8 +766,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCatalogTracks((prev) => prev.map((track) => (
       track.id === id ? { ...track, favorite: willLike } : track
     )));
-    void toggleLikedTrackApi(id, willLike).catch(() => { /* optimistic */ });
-  }, [catalogFavoriteIds]);
+    const epoch = syncEpoch.current;
+    void toggleLikedTrackApi(id, willLike).then((res) => {
+      if (epoch !== syncEpoch.current) return;
+      setCatalogFavoriteIds(res.trackIds);
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [catalogFavoriteIds, refreshServerState]);
 
   const isCatalogFavorite = useCallback(
     (id: string) => catalogFavoriteIds.includes(id),
@@ -748,11 +781,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const removeTrack = useCallback(
     (id: string) => {
       const target = tracks.find((t) => t.id === id);
-      if (target) {
-        revokeTrackObjectUrls(target);
-        if (target.blobKey) void idbDelete(target.blobKey).catch(() => { /* ignore */ });
-        if (target.artKey) void idbDelete(target.artKey).catch(() => { /* ignore */ });
-      }
+      if (target) revokeTrackObjectUrls(target);
       setTracks((prev) => prev.filter((t) => t.id !== id));
       setPlaylists((prev) => prev.map((p) => (
         p.trackIds.includes(id) ? { ...p, trackIds: p.trackIds.filter((tid) => tid !== id) } : p
@@ -768,13 +797,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setLyricsPreparation({ trackId: id, phase: 'idle' });
         audioEngine.pause();
       }
-      void deletePrivateTrackApi(id).catch(() => { /* non-blocking */ });
+      void deletePrivateTrackApi(id).then(() => {
+        if (target?.blobKey) void idbDelete(target.blobKey).catch(() => { /* ignore */ });
+        if (target?.artKey) void idbDelete(target.artKey).catch(() => { /* ignore */ });
+      }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
     },
-    [tracks, revokeTrackObjectUrls],
+    [tracks, refreshServerState, revokeTrackObjectUrls],
   );
 
   const addUploadedTracks = useCallback(async (items: UploadItem[]) => {
     const out: Track[] = [];
+    let rejected = 0;
     for (const item of items) {
       const f = item.file;
       const isAudio = /audio\//.test(f.type) || AUDIO_EXT.test(f.name);
@@ -809,8 +842,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           createdAt: Date.now(),
         }, f, item.artwork);
         out.push(uploaded);
-      } catch {
-        // Fallback to local IndexedDB storage if server upload fails
+      } catch (error) {
         const blobKey = `blob:${id}`;
         await idbPut(blobKey, f);
         const artDataUrl = item.artwork;
@@ -843,15 +875,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           style: 'cinematic',
           source: 'upload',
           blobKey,
+          pendingUpload: true,
           createdAt: Date.now(),
         });
+        rejected += 1;
+        void error;
       }
     }
     if (out.length) {
       setTracks((prev) => [...out, ...prev]);
-      setQueueIds((prev) => [...out.map((t) => t.id), ...prev]);
+      setQueueIds((prev) => [...out.map((t) => t.id), ...prev.filter((id) => !out.some((track) => track.id === id))]);
     }
-    return out;
+    if (rejected) {
+      throw new Error(
+        rejected === 1
+          ? 'That song stayed on this device and will upload when your library is reachable.'
+          : `${rejected} songs stayed on this device and will upload when your library is reachable.`,
+      );
+    }
+    return out.filter((track) => !track.pendingUpload);
   }, [registerObjectUrl]);
 
   const addPlaylist = useCallback((name: string, trackIds: string[], description?: string) => {

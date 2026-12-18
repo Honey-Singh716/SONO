@@ -107,7 +107,7 @@ export function createPlaylistApi(input: {
 
 export function updatePlaylistApi(
   playlistId: string,
-  patch: Partial<Pick<Playlist, 'name' | 'description' | 'artwork' | 'favorite'>>,
+  patch: Partial<Pick<Playlist, 'name' | 'description' | 'artwork' | 'favorite'>> & { expectedUpdatedAt?: number },
 ): Promise<{ playlist: Playlist }> {
   return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}`, {
     method: 'PATCH',
@@ -122,27 +122,31 @@ export function deletePlaylistApi(playlistId: string): Promise<{ ok: boolean }> 
   });
 }
 
-export function addPlaylistTracksApi(playlistId: string, trackIds: string[]): Promise<{ playlist: Playlist }> {
+export function addPlaylistTracksApi(playlistId: string, trackIds: string[], expectedUpdatedAt?: number): Promise<{ playlist: Playlist }> {
   return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}/tracks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ trackIds }),
+    body: JSON.stringify({ trackIds, expectedUpdatedAt }),
   });
 }
 
-export function removePlaylistTracksApi(playlistId: string, trackIds: string[]): Promise<{ playlist: Playlist }> {
+export function removePlaylistTracksApi(playlistId: string, trackIds: string[], expectedUpdatedAt?: number): Promise<{ playlist: Playlist }> {
   return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}/tracks`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ trackIds }),
+    body: JSON.stringify({ trackIds, expectedUpdatedAt }),
   });
 }
 
-export function reorderPlaylistTracksApi(playlistId: string, from: number, to: number): Promise<{ playlist: Playlist }> {
+export function reorderPlaylistTracksApi(
+  playlistId: string,
+  orderedTrackIds: string[],
+  expectedUpdatedAt?: number,
+): Promise<{ playlist: Playlist }> {
   return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}/reorder`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to }),
+    body: JSON.stringify({ trackIds: orderedTrackIds, expectedUpdatedAt }),
   });
 }
 

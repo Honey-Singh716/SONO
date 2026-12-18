@@ -43,7 +43,7 @@ export async function handleAuthRoutes(
   if (method === 'POST' && action === 'register') {
     verifyOriginIfPresent(request);
     const body = await readJsonBody<{ phone?: string; pin?: string; displayName?: string }>(request, 8192);
-    const result = registerUser(
+    const result = await registerUser(
       String(body.phone ?? ''),
       String(body.pin ?? ''),
       typeof body.displayName === 'string' ? body.displayName : undefined,
@@ -62,7 +62,7 @@ export async function handleAuthRoutes(
   if (method === 'POST' && action === 'login') {
     verifyOriginIfPresent(request);
     const body = await readJsonBody<{ phone?: string; pin?: string }>(request, 8192);
-    const result = loginUser(
+    const result = await loginUser(
       String(body.phone ?? ''),
       String(body.pin ?? ''),
       { ip: clientIp(request), userAgent: request.headers['user-agent'] },

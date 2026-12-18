@@ -183,6 +183,14 @@ privateDb.exec(`
   CREATE INDEX IF NOT EXISTS security_audit_time_idx ON security_audit_log(created_at DESC);
 `);
 
+for (const statement of [
+  'ALTER TABLE private_tracks ADD COLUMN genre TEXT',
+  "ALTER TABLE private_tracks ADD COLUMN source_type TEXT NOT NULL DEFAULT 'upload'",
+  "ALTER TABLE private_tracks ADD COLUMN metadata_status TEXT NOT NULL DEFAULT 'ready'",
+]) {
+  try { privateDb.exec(statement); } catch { /* column already present */ }
+}
+
 export function auditSecurityEvent(
   eventType: string,
   userId: string | null,

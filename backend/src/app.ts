@@ -15,7 +15,7 @@ import { handlePlaylistRoutes } from './modules/playlists/playlists.routes.ts';
 import { handleUploadRoutes } from './modules/uploads/uploads.routes.ts';
 import { handleMeRoutes } from './modules/users/users.routes.ts';
 import { ApiError, decodeSegment, sendJson } from './utils/http.ts';
-import { isSupabaseBackend } from './database/userStore.ts';
+import { ensureCloudAccount, isSupabaseBackend } from './database/userStore.ts';
 import { logError } from './utils/logger.ts';
 
 export function createAppHandler(catalog = new CatalogService()) {
@@ -76,6 +76,10 @@ export function createAppHandler(catalog = new CatalogService()) {
 
       const auth = resolveAuthContext(request);
 
+      if (auth && (resource === 'me' || resource === 'playlists' || resource === 'uploads')) {
+        await ensureCloudAccount(auth.user);
+      }
+
       if (resource === 'auth' && apiSegments[1]) {
         if (await handleAuthRoutes(request, response, apiSegments[1], auth)) return;
       }
@@ -120,6 +124,12 @@ export function createAppHandler(catalog = new CatalogService()) {
       if (error instanceof ProviderError) {
         const status = error.status === 429 ? 503 : error.status === 503 ? 503 : 502;
         sendJson(response, status, { error: error.message, provider: error.provider });
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (/^Supabase |^Storage upload failed|^Cloud library/i.test(message)) {
+        logError('api', `Cloud store unavailable on ${request.method ?? 'GET'} ${request.url ?? '/'}`, error);
+        sendJson(response, 503, { error: 'Cloud library is temporarily unavailable. Nothing was saved locally as a substitute.' });
         return;
       }
       logError('api', `Unhandled error on ${request.method ?? 'GET'} ${request.url ?? '/'}`, error);
