@@ -1,0 +1,216 @@
+import type { Playlist, Settings, Track, UserStateBundle, VisualPreset } from '../types';
+import { apiFetch, apiUrl, getCsrfToken } from './apiClient';
+
+export function fetchUserState(): Promise<UserStateBundle> {
+  return apiFetch<UserStateBundle>('/api/v1/me/state');
+}
+
+export function migrateLocalState(payload: {
+  settings?: Partial<Settings>;
+  playlists?: Playlist[];
+  catalogTracks?: Track[];
+  likedTrackIds?: string[];
+  recentIds?: string[];
+  presets?: VisualPreset[];
+  queueIds?: string[];
+  queueIndex?: number;
+}): Promise<UserStateBundle> {
+  return apiFetch<UserStateBundle>('/api/v1/me/migrate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function saveUserPreferences(payload: {
+  settings?: Partial<Settings>;
+  queueIds?: string[];
+  queueIndex?: number;
+}): Promise<{ ok: boolean }> {
+  return apiFetch('/api/v1/me/preferences', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function syncCatalogTracksApi(tracks: Track[]): Promise<{ ok: boolean }> {
+  return apiFetch('/api/v1/me/catalog-tracks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tracks }),
+  });
+}
+
+export function toggleLikedTrackApi(trackId: string, liked: boolean): Promise<{ trackIds: string[]; liked: boolean }> {
+  return apiFetch('/api/v1/me/liked-tracks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackId, liked }),
+  });
+}
+
+export function recordHistoryApi(trackId: string, listenedMs = 0): Promise<{ trackIds: string[] }> {
+  return apiFetch('/api/v1/me/history', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackId, listenedMs }),
+  });
+}
+
+export function savePresetApi(preset: VisualPreset): Promise<{ presets: VisualPreset[] }> {
+  return apiFetch('/api/v1/me/presets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(preset),
+  });
+}
+
+export function deletePresetApi(id: string): Promise<{ presets: VisualPreset[] }> {
+  return apiFetch(`/api/v1/me/presets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function createPlaylistApi(input: {
+  id?: string;
+  name: string;
+  trackIds: string[];
+  description?: string;
+  createdAt?: number;
+}): Promise<{ playlist: Playlist }> {
+  return apiFetch('/api/v1/playlists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function updatePlaylistApi(
+  playlistId: string,
+  patch: Partial<Pick<Playlist, 'name' | 'description' | 'artwork' | 'favorite'>>,
+): Promise<{ playlist: Playlist }> {
+  return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deletePlaylistApi(playlistId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function addPlaylistTracksApi(playlistId: string, trackIds: string[]): Promise<{ playlist: Playlist }> {
+  return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackIds }),
+  });
+}
+
+export function removePlaylistTracksApi(playlistId: string, trackIds: string[]): Promise<{ playlist: Playlist }> {
+  return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackIds }),
+  });
+}
+
+export function reorderPlaylistTracksApi(playlistId: string, from: number, to: number): Promise<{ playlist: Playlist }> {
+  return apiFetch(`/api/v1/playlists/${encodeURIComponent(playlistId)}/reorder`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to }),
+  });
+}
+
+export async function uploadPrivateTrackApi(
+  meta: {
+    id?: string;
+    title: string;
+    artist: string;
+    album?: string;
+    year?: string;
+    duration?: number;
+    waveform?: number[];
+    style?: Track['style'];
+    favorite?: boolean;
+    lyrics?: Track['lyrics'];
+    lyricsText?: string;
+    lyricsStatus?: Track['lyricsStatus'];
+    lyricsMeta?: Track['lyricsMeta'];
+    lyricsOffset?: number;
+    createdAt?: number;
+  },
+  audioBlob: Blob,
+  artworkDataUrl?: string,
+): Promise<Track> {
+  const headers = new Headers({
+    'Content-Type': audioBlob.type || 'application/octet-stream',
+    'X-Upload-Meta': encodeURIComponent(JSON.stringify(meta)),
+  });
+  const csrf = getCsrfToken();
+  if (csrf) headers.set('X-CSRF-Token', csrf);
+
+  const response = await fetch(apiUrl('/api/v1/uploads'), {
+    method: 'POST',
+    headers,
+    body: audioBlob,
+    credentials: 'include',
+  });
+  const payload = await response.json().catch(() => ({})) as { track?: Track; error?: string };
+  if (!response.ok || !payload.track) {
+    throw new Error(payload.error || `Upload failed (${response.status})`);
+  }
+
+  if (artworkDataUrl?.startsWith('data:image/')) {
+    try {
+      await apiFetch(`/api/v1/uploads/${encodeURIComponent(payload.track.id)}/artwork`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ artworkDataUrl }),
+      });
+      return {
+        ...payload.track,
+        artwork: `/api/v1/uploads/${encodeURIComponent(payload.track.id)}/artwork`,
+      };
+    } catch {
+      // Optional artwork failure should not lose uploaded audio
+    }
+  }
+  return payload.track;
+}
+
+export function updatePrivateTrackApi(trackId: string, patch: Partial<Track>): Promise<{ track: Track }> {
+  return apiFetch(`/api/v1/uploads/${encodeURIComponent(trackId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deletePrivateTrackApi(trackId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/v1/uploads/${encodeURIComponent(trackId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function savePrivateLyricsApi(
+  trackId: string,
+  payload: {
+    source: 'lrc' | 'manual' | 'embedded';
+    status: 'ready' | 'estimated' | 'unverified';
+    language?: string | null;
+    confidence?: number | null;
+    lines: NonNullable<Track['lyrics']>;
+  },
+): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/v1/lyrics/${encodeURIComponent(trackId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}

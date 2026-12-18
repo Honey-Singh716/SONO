@@ -1,0 +1,13 @@
+{
+  "name": "@songwrap/backend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --experimental-strip-types --env-file-if-exists=../.env --env-file-if-exists=../.env.local src/server.ts",
+    "start": "node --experimental-strip-types --env-file-if-exists=../.env --env-file-if-exists=../.env.local src/server.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
+  }
+}

@@ -1,0 +1,1561 @@
+{
+  "text": " 🎵 Years ago when I was younger I kinda liked a girl I knew She was mine and we were sweethearts That was them but then it's true I'm in love with a fairy tale Even though it hurts Cause I don't care if I lose my mind I'm a rare coast Every day we started fighting Every night we fell in love No one else could make me sadder But no one else could lift me high upon I don't know what I was doing When suddenly we fell apart Nowadays I cannot find her But when I do we'll get a brand new start I'm in love with a fairy tale Even though it hurts Cause I don't care if I lose my mind I'm a rare coast She's a fairy tale, yeah Even though it hurts Cause I don't care if I lose my mind I'm a rare coast 🎵",
+  "segments": [
+    {
+      "id": 0,
+      "seek": 0,
+      "start": 0.0,
+      "end": 1.2,
+      "text": " 🎵",
+      "tokens": [
+        50364,
+        25674,
+        51282
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.7858289371837269,
+      "compression_ratio": 0.9242424242424242,
+      "no_speech_prob": 0.5121116042137146,
+      "words": [
+        {
+          "word": " 🎵",
+          "start": 0.0,
+          "end": 1.2,
+          "probability": 0.0015185202937573195
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "seek": 0,
+      "start": 17.919999999999998,
+      "end": 21.94,
+      "text": " Years ago when I was younger",
+      "tokens": [
+        51282,
+        24569,
+        2057,
+        562,
+        286,
+        390,
+        7037,
+        51492
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.7858289371837269,
+      "compression_ratio": 0.9242424242424242,
+      "no_speech_prob": 0.5121116042137146,
+      "words": [
+        {
+          "word": " Years",
+          "start": 17.919999999999998,
+          "end": 19.16,
+          "probability": 1.6884530850802548e-05
+        },
+        {
+          "word": " ago",
+          "start": 19.16,
+          "end": 19.9,
+          "probability": 0.9932934045791626
+        },
+        {
+          "word": " when",
+          "start": 19.9,
+          "end": 20.74,
+          "probability": 0.4578595459461212
+        },
+        {
+          "word": " I",
+          "start": 20.74,
+          "end": 21.0,
+          "probability": 0.9658023715019226
+        },
+        {
+          "word": " was",
+          "start": 21.0,
+          "end": 21.22,
+          "probability": 0.9984488487243652
+        },
+        {
+          "word": " younger",
+          "start": 21.22,
+          "end": 21.94,
+          "probability": 0.9264580607414246
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "seek": 0,
+      "start": 22.56,
+      "end": 26.02,
+      "text": " I kinda liked a girl I knew",
+      "tokens": [
+        51492,
+        286,
+        4144,
+        4501,
+        257,
+        2013,
+        286,
+        2586,
+        51692
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.7858289371837269,
+      "compression_ratio": 0.9242424242424242,
+      "no_speech_prob": 0.5121116042137146,
+      "words": [
+        {
+          "word": " I",
+          "start": 22.56,
+          "end": 23.38,
+          "probability": 0.33011242747306824
+        },
+        {
+          "word": " kinda",
+          "start": 23.38,
+          "end": 23.9,
+          "probability": 0.8040212988853455
+        },
+        {
+          "word": " liked",
+          "start": 23.9,
+          "end": 24.54,
+          "probability": 0.9675664901733398
+        },
+        {
+          "word": " a",
+          "start": 24.54,
+          "end": 25.14,
+          "probability": 0.9388152360916138
+        },
+        {
+          "word": " girl",
+          "start": 25.14,
+          "end": 25.44,
+          "probability": 0.9977512955665588
+        },
+        {
+          "word": " I",
+          "start": 25.44,
+          "end": 25.68,
+          "probability": 0.9899755120277405
+        },
+        {
+          "word": " knew",
+          "start": 25.68,
+          "end": 26.02,
+          "probability": 0.9967396855354309
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "seek": 2602,
+      "start": 27.1,
+      "end": 31.06,
+      "text": " She was mine and we were sweethearts",
+      "tokens": [
+        50414,
+        1240,
+        390,
+        3892,
+        293,
+        321,
+        645,
+        3844,
+        675,
+        11814,
+        50614
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.28241016990260076,
+      "compression_ratio": 1.3384615384615384,
+      "no_speech_prob": 0.17527596652507782,
+      "words": [
+        {
+          "word": " She",
+          "start": 27.1,
+          "end": 28.12,
+          "probability": 0.5231364369392395
+        },
+        {
+          "word": " was",
+          "start": 28.12,
+          "end": 28.42,
+          "probability": 0.990045964717865
+        },
+        {
+          "word": " mine",
+          "start": 28.42,
+          "end": 28.84,
+          "probability": 0.9920060038566589
+        },
+        {
+          "word": " and",
+          "start": 28.84,
+          "end": 29.56,
+          "probability": 0.4834952652454376
+        },
+        {
+          "word": " we",
+          "start": 29.56,
+          "end": 29.84,
+          "probability": 0.9925832748413086
+        },
+        {
+          "word": " were",
+          "start": 29.84,
+          "end": 30.02,
+          "probability": 0.9891618490219116
+        },
+        {
+          "word": " sweethearts",
+          "start": 30.02,
+          "end": 31.06,
+          "probability": 0.8833008607228597
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "seek": 2602,
+      "start": 31.06,
+      "end": 35.24,
+      "text": " That was them but then it's true",
+      "tokens": [
+        50614,
+        663,
+        390,
+        552,
+        457,
+        550,
+        309,
+        311,
+        2074,
+        50814
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.28241016990260076,
+      "compression_ratio": 1.3384615384615384,
+      "no_speech_prob": 0.17527596652507782,
+      "words": [
+        {
+          "word": " That",
+          "start": 31.06,
+          "end": 32.64,
+          "probability": 0.6881171464920044
+        },
+        {
+          "word": " was",
+          "start": 32.64,
+          "end": 32.9,
+          "probability": 0.9942891597747803
+        },
+        {
+          "word": " them",
+          "start": 32.9,
+          "end": 33.38,
+          "probability": 0.9130710363388062
+        },
+        {
+          "word": " but",
+          "start": 33.38,
+          "end": 34.0,
+          "probability": 0.4887354373931885
+        },
+        {
+          "word": " then",
+          "start": 34.0,
+          "end": 34.38,
+          "probability": 0.8951104283332825
+        },
+        {
+          "word": " it's",
+          "start": 34.38,
+          "end": 34.82,
+          "probability": 0.9347030520439148
+        },
+        {
+          "word": " true",
+          "start": 34.82,
+          "end": 35.24,
+          "probability": 0.9877181053161621
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "seek": 2602,
+      "start": 35.24,
+      "end": 40.019999999999996,
+      "text": " I'm in love with a fairy tale",
+      "tokens": [
+        50814,
+        286,
+        478,
+        294,
+        959,
+        365,
+        257,
+        19104,
+        17172,
+        51064
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.28241016990260076,
+      "compression_ratio": 1.3384615384615384,
+      "no_speech_prob": 0.17527596652507782,
+      "words": [
+        {
+          "word": " I'm",
+          "start": 35.24,
+          "end": 37.28,
+          "probability": 0.7809517085552216
+        },
+        {
+          "word": " in",
+          "start": 37.28,
+          "end": 37.48,
+          "probability": 0.9744797348976135
+        },
+        {
+          "word": " love",
+          "start": 37.48,
+          "end": 38.08,
+          "probability": 0.9961487054824829
+        },
+        {
+          "word": " with",
+          "start": 38.08,
+          "end": 38.84,
+          "probability": 0.9783651828765869
+        },
+        {
+          "word": " a",
+          "start": 38.84,
+          "end": 39.1,
+          "probability": 0.9448688626289368
+        },
+        {
+          "word": " fairy",
+          "start": 39.1,
+          "end": 39.44,
+          "probability": 0.8792468905448914
+        },
+        {
+          "word": " tale",
+          "start": 39.44,
+          "end": 40.019999999999996,
+          "probability": 0.9986774325370789
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "seek": 2602,
+      "start": 40.52,
+      "end": 44.92,
+      "text": " Even though it hurts",
+      "tokens": [
+        51064,
+        2754,
+        1673,
+        309,
+        11051,
+        51314
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.28241016990260076,
+      "compression_ratio": 1.3384615384615384,
+      "no_speech_prob": 0.17527596652507782,
+      "words": [
+        {
+          "word": " Even",
+          "start": 40.52,
+          "end": 41.72,
+          "probability": 0.8092454075813293
+        },
+        {
+          "word": " though",
+          "start": 41.72,
+          "end": 42.24,
+          "probability": 0.9938003420829773
+        },
+        {
+          "word": " it",
+          "start": 42.24,
+          "end": 43.22,
+          "probability": 0.9867343902587891
+        },
+        {
+          "word": " hurts",
+          "start": 43.22,
+          "end": 44.92,
+          "probability": 0.9966741800308228
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "seek": 2602,
+      "start": 44.92,
+      "end": 49.019999999999996,
+      "text": " Cause I don't care if I lose my mind",
+      "tokens": [
+        51314,
+        10865,
+        286,
+        500,
+        380,
+        1127,
+        498,
+        286,
+        3624,
+        452,
+        1575,
+        51514
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.28241016990260076,
+      "compression_ratio": 1.3384615384615384,
+      "no_speech_prob": 0.17527596652507782,
+      "words": [
+        {
+          "word": " Cause",
+          "start": 44.92,
+          "end": 45.68,
+          "probability": 0.31622737646102905
+        },
+        {
+          "word": " I",
+          "start": 45.68,
+          "end": 46.06,
+          "probability": 0.9665054082870483
+        },
+        {
+          "word": " don't",
+          "start": 46.06,
+          "end": 46.3,
+          "probability": 0.996118038892746
+        },
+        {
+          "word": " care",
+          "start": 46.3,
+          "end": 46.8,
+          "probability": 0.998830258846283
+        },
+        {
+          "word": " if",
+          "start": 46.8,
+          "end": 47.76,
+          "probability": 0.9467928409576416
+        },
+        {
+          "word": " I",
+          "start": 47.76,
+          "end": 47.96,
+          "probability": 0.9914085268974304
+        },
+        {
+          "word": " lose",
+          "start": 47.96,
+          "end": 48.22,
+          "probability": 0.9900083541870117
+        },
+        {
+          "word": " my",
+          "start": 48.22,
+          "end": 48.48,
+          "probability": 0.922986626625061
+        },
+        {
+          "word": " mind",
+          "start": 48.48,
+          "end": 49.019999999999996,
+          "probability": 0.9964855909347534
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "seek": 2602,
+      "start": 49.72,
+      "end": 52.46,
+      "text": " I'm a rare coast",
+      "tokens": [
+        51514,
+        286,
+        478,
+        257,
+        5892,
+        8684,
+        51764
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.28241016990260076,
+      "compression_ratio": 1.3384615384615384,
+      "no_speech_prob": 0.17527596652507782,
+      "words": [
+        {
+          "word": " I'm",
+          "start": 49.72,
+          "end": 50.6,
+          "probability": 0.9551315009593964
+        },
+        {
+          "word": " a",
+          "start": 50.6,
+          "end": 50.8,
+          "probability": 0.5417219400405884
+        },
+        {
+          "word": " rare",
+          "start": 50.8,
+          "end": 51.34,
+          "probability": 0.1464756578207016
+        },
+        {
+          "word": " coast",
+          "start": 51.34,
+          "end": 52.46,
+          "probability": 0.2634359300136566
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "seek": 5602,
+      "start": 56.02,
+      "end": 56.02,
+      "text": "",
+      "tokens": [],
+      "temperature": 0.0,
+      "avg_logprob": -0.16640647649765014,
+      "compression_ratio": 1.0163934426229508,
+      "no_speech_prob": 0.017315974459052086,
+      "words": []
+    },
+    {
+      "id": 10,
+      "seek": 5602,
+      "start": 72.72,
+      "end": 76.32,
+      "text": " Every day we started fighting",
+      "tokens": [
+        51214,
+        2048,
+        786,
+        321,
+        1409,
+        5237,
+        51464
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.16640647649765014,
+      "compression_ratio": 1.0163934426229508,
+      "no_speech_prob": 0.017315974459052086,
+      "words": [
+        {
+          "word": " Every",
+          "start": 72.72,
+          "end": 73.84,
+          "probability": 0.5326744318008423
+        },
+        {
+          "word": " day",
+          "start": 73.84,
+          "end": 74.32,
+          "probability": 0.9683787226676941
+        },
+        {
+          "word": " we",
+          "start": 74.32,
+          "end": 75.0,
+          "probability": 0.8051193952560425
+        },
+        {
+          "word": " started",
+          "start": 75.0,
+          "end": 75.5,
+          "probability": 0.9871922731399536
+        },
+        {
+          "word": " fighting",
+          "start": 75.5,
+          "end": 76.32,
+          "probability": 0.9866985082626343
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "seek": 5602,
+      "start": 78.02000000000001,
+      "end": 80.64,
+      "text": " Every night we fell in love",
+      "tokens": [
+        51464,
+        2048,
+        1818,
+        321,
+        5696,
+        294,
+        959,
+        51664
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.16640647649765014,
+      "compression_ratio": 1.0163934426229508,
+      "no_speech_prob": 0.017315974459052086,
+      "words": [
+        {
+          "word": " Every",
+          "start": 77.75999999999999,
+          "end": 78.32,
+          "probability": 0.0229025911539793
+        },
+        {
+          "word": " night",
+          "start": 78.32,
+          "end": 78.82,
+          "probability": 0.9954618811607361
+        },
+        {
+          "word": " we",
+          "start": 78.82,
+          "end": 79.46,
+          "probability": 0.9400248527526855
+        },
+        {
+          "word": " fell",
+          "start": 79.46,
+          "end": 79.88,
+          "probability": 0.9921383261680603
+        },
+        {
+          "word": " in",
+          "start": 79.88,
+          "end": 80.08,
+          "probability": 0.9994984865188599
+        },
+        {
+          "word": " love",
+          "start": 80.08,
+          "end": 80.64,
+          "probability": 0.998547375202179
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "seek": 8064,
+      "start": 81.68,
+      "end": 85.5,
+      "text": " No one else could make me sadder",
+      "tokens": [
+        50414,
+        883,
+        472,
+        1646,
+        727,
+        652,
+        385,
+        4227,
+        1068,
+        50614
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.10142748234635693,
+      "compression_ratio": 1.4525547445255473,
+      "no_speech_prob": 0.014525522477924824,
+      "words": [
+        {
+          "word": " No",
+          "start": 81.68,
+          "end": 82.64,
+          "probability": 0.5858484506607056
+        },
+        {
+          "word": " one",
+          "start": 82.64,
+          "end": 83.02,
+          "probability": 0.9720070958137512
+        },
+        {
+          "word": " else",
+          "start": 83.02,
+          "end": 83.58,
+          "probability": 0.9920885562896729
+        },
+        {
+          "word": " could",
+          "start": 83.58,
+          "end": 83.98,
+          "probability": 0.9474063515663147
+        },
+        {
+          "word": " make",
+          "start": 83.98,
+          "end": 84.28,
+          "probability": 0.995775043964386
+        },
+        {
+          "word": " me",
+          "start": 84.28,
+          "end": 84.62,
+          "probability": 0.9963515996932983
+        },
+        {
+          "word": " sadder",
+          "start": 84.62,
+          "end": 85.5,
+          "probability": 0.9883726537227631
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "seek": 8064,
+      "start": 85.5,
+      "end": 90.22,
+      "text": " But no one else could lift me high upon",
+      "tokens": [
+        50614,
+        583,
+        572,
+        472,
+        1646,
+        727,
+        5533,
+        385,
+        1090,
+        3564,
+        50864
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.10142748234635693,
+      "compression_ratio": 1.4525547445255473,
+      "no_speech_prob": 0.014525522477924824,
+      "words": [
+        {
+          "word": " But",
+          "start": 85.5,
+          "end": 86.74,
+          "probability": 0.7293198704719543
+        },
+        {
+          "word": " no",
+          "start": 86.74,
+          "end": 87.08,
+          "probability": 0.9812348484992981
+        },
+        {
+          "word": " one",
+          "start": 87.08,
+          "end": 87.46,
+          "probability": 0.9909356236457825
+        },
+        {
+          "word": " else",
+          "start": 87.46,
+          "end": 87.92,
+          "probability": 0.9964273571968079
+        },
+        {
+          "word": " could",
+          "start": 87.92,
+          "end": 88.44,
+          "probability": 0.9638625979423523
+        },
+        {
+          "word": " lift",
+          "start": 88.44,
+          "end": 88.66,
+          "probability": 0.6259493827819824
+        },
+        {
+          "word": " me",
+          "start": 88.66,
+          "end": 88.98,
+          "probability": 0.9971694350242615
+        },
+        {
+          "word": " high",
+          "start": 88.98,
+          "end": 89.66,
+          "probability": 0.9504362344741821
+        },
+        {
+          "word": " upon",
+          "start": 89.66,
+          "end": 90.22,
+          "probability": 0.6223775148391724
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "seek": 8064,
+      "start": 90.22,
+      "end": 94.1,
+      "text": " I don't know what I was doing",
+      "tokens": [
+        50864,
+        286,
+        500,
+        380,
+        458,
+        437,
+        286,
+        390,
+        884,
+        51064
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.10142748234635693,
+      "compression_ratio": 1.4525547445255473,
+      "no_speech_prob": 0.014525522477924824,
+      "words": [
+        {
+          "word": " I",
+          "start": 90.22,
+          "end": 91.56,
+          "probability": 0.785202145576477
+        },
+        {
+          "word": " don't",
+          "start": 91.56,
+          "end": 91.8,
+          "probability": 0.9422967433929443
+        },
+        {
+          "word": " know",
+          "start": 91.8,
+          "end": 92.18,
+          "probability": 0.9971097111701965
+        },
+        {
+          "word": " what",
+          "start": 92.18,
+          "end": 92.98,
+          "probability": 0.9696570634841919
+        },
+        {
+          "word": " I",
+          "start": 92.98,
+          "end": 93.24,
+          "probability": 0.9858814477920532
+        },
+        {
+          "word": " was",
+          "start": 93.24,
+          "end": 93.48,
+          "probability": 0.9987351298332214
+        },
+        {
+          "word": " doing",
+          "start": 93.48,
+          "end": 94.1,
+          "probability": 0.7939305305480957
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "seek": 8064,
+      "start": 94.64,
+      "end": 99.36,
+      "text": " When suddenly we fell apart",
+      "tokens": [
+        51064,
+        1133,
+        5800,
+        321,
+        5696,
+        4936,
+        51314
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.10142748234635693,
+      "compression_ratio": 1.4525547445255473,
+      "no_speech_prob": 0.014525522477924824,
+      "words": [
+        {
+          "word": " When",
+          "start": 94.64,
+          "end": 95.58,
+          "probability": 0.4983602464199066
+        },
+        {
+          "word": " suddenly",
+          "start": 95.58,
+          "end": 96.16,
+          "probability": 0.9482587575912476
+        },
+        {
+          "word": " we",
+          "start": 96.16,
+          "end": 97.28,
+          "probability": 0.778847336769104
+        },
+        {
+          "word": " fell",
+          "start": 97.28,
+          "end": 97.62,
+          "probability": 0.9529187083244324
+        },
+        {
+          "word": " apart",
+          "start": 97.62,
+          "end": 99.36,
+          "probability": 0.9996652603149414
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "seek": 8064,
+      "start": 99.36,
+      "end": 103.28,
+      "text": " Nowadays I cannot find her",
+      "tokens": [
+        51314,
+        28908,
+        286,
+        2644,
+        915,
+        720,
+        51514
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.10142748234635693,
+      "compression_ratio": 1.4525547445255473,
+      "no_speech_prob": 0.014525522477924824,
+      "words": [
+        {
+          "word": " Nowadays",
+          "start": 99.36,
+          "end": 100.76,
+          "probability": 0.7183640003204346
+        },
+        {
+          "word": " I",
+          "start": 100.76,
+          "end": 101.7,
+          "probability": 0.6852965354919434
+        },
+        {
+          "word": " cannot",
+          "start": 101.7,
+          "end": 102.2,
+          "probability": 0.9482082724571228
+        },
+        {
+          "word": " find",
+          "start": 102.2,
+          "end": 102.8,
+          "probability": 0.9598437547683716
+        },
+        {
+          "word": " her",
+          "start": 102.8,
+          "end": 103.28,
+          "probability": 0.9876106977462769
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "seek": 8064,
+      "start": 103.28,
+      "end": 108.22,
+      "text": " But when I do we'll get a brand new start",
+      "tokens": [
+        51514,
+        583,
+        562,
+        286,
+        360,
+        321,
+        603,
+        483,
+        257,
+        3360,
+        777,
+        722,
+        51814
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.10142748234635693,
+      "compression_ratio": 1.4525547445255473,
+      "no_speech_prob": 0.014525522477924824,
+      "words": [
+        {
+          "word": " But",
+          "start": 103.28,
+          "end": 104.58,
+          "probability": 0.9560160636901855
+        },
+        {
+          "word": " when",
+          "start": 104.58,
+          "end": 104.88,
+          "probability": 0.9918819069862366
+        },
+        {
+          "word": " I",
+          "start": 104.88,
+          "end": 105.12,
+          "probability": 0.995265007019043
+        },
+        {
+          "word": " do",
+          "start": 105.12,
+          "end": 105.46,
+          "probability": 0.9993481040000916
+        },
+        {
+          "word": " we'll",
+          "start": 105.46,
+          "end": 106.26,
+          "probability": 0.6848714053630829
+        },
+        {
+          "word": " get",
+          "start": 106.26,
+          "end": 106.56,
+          "probability": 0.9958194494247437
+        },
+        {
+          "word": " a",
+          "start": 106.56,
+          "end": 106.84,
+          "probability": 0.9781398773193359
+        },
+        {
+          "word": " brand",
+          "start": 106.84,
+          "end": 107.16,
+          "probability": 0.9887863397598267
+        },
+        {
+          "word": " new",
+          "start": 107.16,
+          "end": 107.58,
+          "probability": 0.6855694651603699
+        },
+        {
+          "word": " start",
+          "start": 107.58,
+          "end": 108.22,
+          "probability": 0.9956759810447693
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "seek": 11064,
+      "start": 110.64,
+      "end": 114.84,
+      "text": " I'm in love with a fairy tale",
+      "tokens": [
+        50364,
+        286,
+        478,
+        294,
+        959,
+        365,
+        257,
+        19104,
+        17172,
+        50614
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.0471802122063107,
+      "compression_ratio": 1.1428571428571428,
+      "no_speech_prob": 0.008066869340837002,
+      "words": [
+        {
+          "word": " I'm",
+          "start": 110.64,
+          "end": 111.7,
+          "probability": 0.5742775201797485
+        },
+        {
+          "word": " in",
+          "start": 111.7,
+          "end": 111.94,
+          "probability": 0.986782431602478
+        },
+        {
+          "word": " love",
+          "start": 111.94,
+          "end": 112.48,
+          "probability": 0.998038113117218
+        },
+        {
+          "word": " with",
+          "start": 112.48,
+          "end": 113.28,
+          "probability": 0.9938101172447205
+        },
+        {
+          "word": " a",
+          "start": 113.28,
+          "end": 113.54,
+          "probability": 0.9383711218833923
+        },
+        {
+          "word": " fairy",
+          "start": 113.54,
+          "end": 113.92,
+          "probability": 0.924807608127594
+        },
+        {
+          "word": " tale",
+          "start": 113.92,
+          "end": 114.84,
+          "probability": 0.9972856044769287
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "seek": 11064,
+      "start": 115.64,
+      "end": 119.34,
+      "text": " Even though it hurts",
+      "tokens": [
+        50614,
+        2754,
+        1673,
+        309,
+        11051,
+        50814
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.0471802122063107,
+      "compression_ratio": 1.1428571428571428,
+      "no_speech_prob": 0.008066869340837002,
+      "words": [
+        {
+          "word": " Even",
+          "start": 115.51,
+          "end": 116.14,
+          "probability": 0.5725870728492737
+        },
+        {
+          "word": " though",
+          "start": 116.14,
+          "end": 116.84,
+          "probability": 0.9955787062644958
+        },
+        {
+          "word": " it",
+          "start": 116.84,
+          "end": 117.68,
+          "probability": 0.9883878827095032
+        },
+        {
+          "word": " hurts",
+          "start": 117.68,
+          "end": 119.34,
+          "probability": 0.996691107749939
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "seek": 11064,
+      "start": 119.34,
+      "end": 124.18,
+      "text": " Cause I don't care if I lose my mind",
+      "tokens": [
+        50814,
+        10865,
+        286,
+        500,
+        380,
+        1127,
+        498,
+        286,
+        3624,
+        452,
+        1575,
+        51064
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.0471802122063107,
+      "compression_ratio": 1.1428571428571428,
+      "no_speech_prob": 0.008066869340837002,
+      "words": [
+        {
+          "word": " Cause",
+          "start": 119.34,
+          "end": 120.1,
+          "probability": 0.18442079424858093
+        },
+        {
+          "word": " I",
+          "start": 120.1,
+          "end": 120.52,
+          "probability": 0.9680989980697632
+        },
+        {
+          "word": " don't",
+          "start": 120.52,
+          "end": 120.76,
+          "probability": 0.9982952177524567
+        },
+        {
+          "word": " care",
+          "start": 120.76,
+          "end": 121.3,
+          "probability": 0.9988099336624146
+        },
+        {
+          "word": " if",
+          "start": 121.3,
+          "end": 122.18,
+          "probability": 0.9367671012878418
+        },
+        {
+          "word": " I",
+          "start": 122.18,
+          "end": 122.46,
+          "probability": 0.9929503202438354
+        },
+        {
+          "word": " lose",
+          "start": 122.46,
+          "end": 122.68,
+          "probability": 0.9913711547851562
+        },
+        {
+          "word": " my",
+          "start": 122.68,
+          "end": 122.96,
+          "probability": 0.9970529079437256
+        },
+        {
+          "word": " mind",
+          "start": 122.96,
+          "end": 124.18,
+          "probability": 0.9991322159767151
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "seek": 11064,
+      "start": 124.18,
+      "end": 126.8,
+      "text": " I'm a rare coast",
+      "tokens": [
+        51064,
+        286,
+        478,
+        257,
+        5892,
+        8684,
+        51314
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.0471802122063107,
+      "compression_ratio": 1.1428571428571428,
+      "no_speech_prob": 0.008066869340837002,
+      "words": [
+        {
+          "word": " I'm",
+          "start": 124.18,
+          "end": 125.06,
+          "probability": 0.892133504152298
+        },
+        {
+          "word": " a",
+          "start": 125.06,
+          "end": 125.26,
+          "probability": 0.12173860520124435
+        },
+        {
+          "word": " rare",
+          "start": 125.26,
+          "end": 125.82,
+          "probability": 0.00793298427015543
+        },
+        {
+          "word": " coast",
+          "start": 125.82,
+          "end": 126.8,
+          "probability": 0.005673510953783989
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "seek": 14064,
+      "start": 140.64,
+      "end": 140.64,
+      "text": "",
+      "tokens": [],
+      "temperature": 0.0,
+      "avg_logprob": -0.11670645914579693,
+      "compression_ratio": 1.0196078431372548,
+      "no_speech_prob": 0.016134973615407944,
+      "words": []
+    },
+    {
+      "id": 23,
+      "seek": 14064,
+      "start": 148.32,
+      "end": 153.84,
+      "text": " She's a fairy tale, yeah",
+      "tokens": [
+        50764,
+        1240,
+        311,
+        257,
+        19104,
+        17172,
+        11,
+        1338,
+        51064
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.11670645914579693,
+      "compression_ratio": 1.0196078431372548,
+      "no_speech_prob": 0.016134973615407944,
+      "words": [
+        {
+          "word": " She's",
+          "start": 148.32,
+          "end": 149.72,
+          "probability": 0.7451190650463104
+        },
+        {
+          "word": " a",
+          "start": 149.72,
+          "end": 149.96,
+          "probability": 0.9704581499099731
+        },
+        {
+          "word": " fairy",
+          "start": 149.96,
+          "end": 150.58,
+          "probability": 0.866104006767273
+        },
+        {
+          "word": " tale,",
+          "start": 150.58,
+          "end": 151.68,
+          "probability": 0.9949883818626404
+        },
+        {
+          "word": " yeah",
+          "start": 151.68,
+          "end": 153.84,
+          "probability": 0.9150698184967041
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "seek": 14064,
+      "start": 154.64,
+      "end": 159.36,
+      "text": " Even though it hurts",
+      "tokens": [
+        51064,
+        2754,
+        1673,
+        309,
+        11051,
+        51314
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.11670645914579693,
+      "compression_ratio": 1.0196078431372548,
+      "no_speech_prob": 0.016134973615407944,
+      "words": [
+        {
+          "word": " Even",
+          "start": 154.64,
+          "end": 156.16,
+          "probability": 0.025034159421920776
+        },
+        {
+          "word": " though",
+          "start": 156.16,
+          "end": 156.88,
+          "probability": 0.985434889793396
+        },
+        {
+          "word": " it",
+          "start": 156.88,
+          "end": 157.64,
+          "probability": 0.8153283596038818
+        },
+        {
+          "word": " hurts",
+          "start": 157.64,
+          "end": 159.36,
+          "probability": 0.9838390350341797
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "seek": 14064,
+      "start": 159.36,
+      "end": 163.64,
+      "text": " Cause I don't care if I lose my mind",
+      "tokens": [
+        51314,
+        10865,
+        286,
+        500,
+        380,
+        1127,
+        498,
+        286,
+        3624,
+        452,
+        1575,
+        51514
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.11670645914579693,
+      "compression_ratio": 1.0196078431372548,
+      "no_speech_prob": 0.016134973615407944,
+      "words": [
+        {
+          "word": " Cause",
+          "start": 159.36,
+          "end": 160.1,
+          "probability": 0.09319934248924255
+        },
+        {
+          "word": " I",
+          "start": 160.1,
+          "end": 160.52,
+          "probability": 0.9635012745857239
+        },
+        {
+          "word": " don't",
+          "start": 160.52,
+          "end": 160.72,
+          "probability": 0.9965762495994568
+        },
+        {
+          "word": " care",
+          "start": 160.72,
+          "end": 161.38,
+          "probability": 0.9975324869155884
+        },
+        {
+          "word": " if",
+          "start": 161.38,
+          "end": 162.2,
+          "probability": 0.9230726361274719
+        },
+        {
+          "word": " I",
+          "start": 162.2,
+          "end": 162.4,
+          "probability": 0.9687073230743408
+        },
+        {
+          "word": " lose",
+          "start": 162.4,
+          "end": 162.66,
+          "probability": 0.9911609888076782
+        },
+        {
+          "word": " my",
+          "start": 162.66,
+          "end": 162.94,
+          "probability": 0.995532751083374
+        },
+        {
+          "word": " mind",
+          "start": 162.94,
+          "end": 163.64,
+          "probability": 0.9985944628715515
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "seek": 14064,
+      "start": 164.18,
+      "end": 166.78,
+      "text": " I'm a rare coast",
+      "tokens": [
+        51514,
+        286,
+        478,
+        257,
+        5892,
+        8684,
+        51764
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.11670645914579693,
+      "compression_ratio": 1.0196078431372548,
+      "no_speech_prob": 0.016134973615407944,
+      "words": [
+        {
+          "word": " I'm",
+          "start": 164.18,
+          "end": 165.06,
+          "probability": 0.905601292848587
+        },
+        {
+          "word": " a",
+          "start": 165.06,
+          "end": 165.26,
+          "probability": 0.007120099849998951
+        },
+        {
+          "word": " rare",
+          "start": 165.26,
+          "end": 165.76,
+          "probability": 0.000596855825278908
+        },
+        {
+          "word": " coast",
+          "start": 165.76,
+          "end": 166.78,
+          "probability": 0.0007482003420591354
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "seek": 17064,
+      "start": 170.64,
+      "end": 170.76,
+      "text": " 🎵",
+      "tokens": [
+        50364,
+        25674,
+        50964
+      ],
+      "temperature": 0.0,
+      "avg_logprob": -0.48249948024749756,
+      "compression_ratio": 0.3333333333333333,
+      "no_speech_prob": 0.7508417963981628,
+      "words": [
+        {
+          "word": " 🎵",
+          "start": 170.64,
+          "end": 170.76,
+          "probability": 0.0001223150611622259
+        }
+      ]
+    }
+  ],
+  "language": "en"
+}

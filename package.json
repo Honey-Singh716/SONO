@@ -1,16 +1,28 @@
 {
-  "name": "songwraper",
+  "name": "songwrap",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend",
+    "shared"
+  ],
   "scripts": {
-    "dev": "vite",
-    "dev:api": "node --experimental-strip-types --env-file-if-exists=.env --env-file-if-exists=.env.local server/index.ts",
-    "start:api": "node --experimental-strip-types --env-file-if-exists=.env --env-file-if-exists=.env.local server/index.ts",
-    "test": "node --experimental-strip-types --test server/catalog.test.ts server/providers.test.ts server/lyrics.test.ts server/lyrics-provider.test.ts server/audio-preparation.test.ts tests/lyric-service.test.ts",
-    "build": "tsc -b && vite build",
+    "dev": "npm run dev:backend",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:api": "npm --workspace=backend run dev",
+    "start:api": "npm --workspace=backend run start",
+    "build": "npm --workspace=frontend run build && npm --workspace=backend run build",
+    "build:frontend": "npm --workspace=frontend run build",
+    "build:backend": "npm --workspace=backend run build",
+    "typecheck": "npm --workspace=frontend run typecheck && npm --workspace=backend run typecheck",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "test": "npm --workspace=backend run test && npm --workspace=frontend run test",
+    "test:backend": "npm --workspace=backend run test",
+    "test:frontend": "npm --workspace=frontend run test",
+    "preview": "npm --workspace=frontend run preview"
   },
   "dependencies": {
     "framer-motion": "^15.0.2",
