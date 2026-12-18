@@ -271,7 +271,7 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
       if (current.source === 'upload') {
         const audioBlob = current.blobKey ? await idbGet(current.blobKey) : undefined;
         let source: Blob | null = audioBlob ?? null;
-        if (!source && current.src && !current.src.startsWith('/api/v1/uploads/')) {
+        if (!source && current.src && !current.src.includes('/api/v1/uploads/')) {
           source = await fetch(current.src).then((response) => {
             if (!response.ok) throw new Error('Could not read audio file.');
             return response.blob();

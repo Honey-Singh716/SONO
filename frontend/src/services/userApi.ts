@@ -1,8 +1,27 @@
 import type { Playlist, Settings, Track, UserStateBundle, VisualPreset } from '../types';
-import { apiFetch, apiUrl, getCsrfToken } from './apiClient';
+import { apiFetch, apiUrl, getCsrfToken, resolveMediaUrl } from './apiClient';
 
-export function fetchUserState(): Promise<UserStateBundle> {
-  return apiFetch<UserStateBundle>('/api/v1/me/state');
+/** Upload/catalog media paths are stored relative (`/api/v1/...`); resolve
+ *  them against the API base so they work when frontend and API are on
+ *  different origins. Identity transform in local dev (no base URL). */
+function normalizeTrackMedia<T extends Track>(track: T): T {
+  return {
+    ...track,
+    ...(track.src?.startsWith('/api/') ? { src: resolveMediaUrl(track.src) } : {}),
+    ...(track.artwork?.startsWith('/api/') ? { artwork: resolveMediaUrl(track.artwork) } : {}),
+  };
+}
+
+function normalizeBundle(bundle: UserStateBundle): UserStateBundle {
+  return {
+    ...bundle,
+    tracks: (bundle.tracks ?? []).map(normalizeTrackMedia),
+    catalogTracks: (bundle.catalogTracks ?? []).map(normalizeTrackMedia),
+  };
+}
+
+export async function fetchUserState(): Promise<UserStateBundle> {
+  return normalizeBundle(await apiFetch<UserStateBundle>('/api/v1/me/state'));
 }
 
 export function migrateLocalState(payload: {
@@ -19,7 +38,7 @@ export function migrateLocalState(payload: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
-  });
+  }).then(normalizeBundle);
 }
 
 export function saveUserPreferences(payload: {
@@ -173,23 +192,24 @@ export async function uploadPrivateTrackApi(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ artworkDataUrl }),
       });
-      return {
+      return normalizeTrackMedia({
         ...payload.track,
         artwork: `/api/v1/uploads/${encodeURIComponent(payload.track.id)}/artwork`,
-      };
+      });
     } catch {
       // Optional artwork failure should not lose uploaded audio
     }
   }
-  return payload.track;
+  return normalizeTrackMedia(payload.track);
 }
 
-export function updatePrivateTrackApi(trackId: string, patch: Partial<Track>): Promise<{ track: Track }> {
-  return apiFetch(`/api/v1/uploads/${encodeURIComponent(trackId)}`, {
+export async function updatePrivateTrackApi(trackId: string, patch: Partial<Track>): Promise<{ track: Track }> {
+  const res = await apiFetch<{ track: Track }>(`/api/v1/uploads/${encodeURIComponent(trackId)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
+  return { ...res, track: normalizeTrackMedia(res.track) };
 }
 
 export function deletePrivateTrackApi(trackId: string): Promise<{ ok: boolean }> {

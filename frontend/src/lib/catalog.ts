@@ -1,7 +1,7 @@
 import type { Track } from '../types';
 import { parseLrc } from './lrc';
 import { validateTimedLyrics } from '../lyric/service';
-import { apiFetch } from '../services/apiClient';
+import { apiFetch, resolveMediaUrl } from '../services/apiClient';
 
 export type CatalogProviderName = 'openverse' | 'archive' | 'audius' | 'jamendo';
 export type ProviderState = 'available' | 'unavailable' | 'error' | 'skipped';
@@ -110,7 +110,7 @@ export function toPlayerTrack(track: CatalogTrack): Track {
     title: track.title,
     artist: track.artist,
     album: track.album ?? undefined,
-    src: `/api/v1/catalog/tracks/${encodeURIComponent(track.id)}/stream`,
+    src: resolveMediaUrl(`/api/v1/catalog/tracks/${encodeURIComponent(track.id)}/stream`),
     artwork: track.artwork ?? '',
     duration: track.duration ?? undefined,
     provider: track.provider,

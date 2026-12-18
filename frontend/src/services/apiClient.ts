@@ -11,9 +11,24 @@ export function setCsrfToken(token: string | null): void {
 export function apiUrl(path: string): string {
   const base = (import.meta.env?.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
   if (!base) return path;
-  if (path.startsWith('/api/v1')) return `${base}${path.slice('/api/v1'.length)}`;
-  if (path.startsWith('/api')) return `${base}${path.slice('/api'.length)}`;
+  // VITE_API_BASE_URL may be the bare API origin (https://api.example.com)
+  // or a versioned root (https://api.example.com/api/v1). Strip the matching
+  // prefix from the path so the final URL always has exactly one /api(/v1).
+  if (/\/api\/v1$/.test(base)) {
+    const rest = path.replace(/^\/api\/v1/, '') || '/';
+    return `${base}${rest === '/' ? '' : rest}` || base;
+  }
+  if (/\/api$/.test(base)) {
+    const rest = path.replace(/^\/api/, '') || '/';
+    return `${base}${rest === '/' ? '' : rest}` || base;
+  }
   return `${base}${path}`;
+}
+
+/** Resolve an app-relative `/api/...` media URL (uploads, catalog streams)
+ *  against the configured API base. Identity when no base is set (dev proxy). */
+export function resolveMediaUrl(url: string): string {
+  return url.startsWith('/api/') ? apiUrl(url) : url;
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
