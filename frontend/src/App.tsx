@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react';
 import { HashRouter, Routes, Route, useLocation, NavLink, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
-import { Home, Compass, Search, Library } from 'lucide-react';
+import { Home, Compass, Search, Library, AudioLines, Upload, Clapperboard, Settings as SettingsIcon } from 'lucide-react';
 import { PlayerProvider, usePlayer } from './state/PlayerContext';
 import AuthGate from './components/AuthGate';
 import Sidebar from './components/Sidebar';
@@ -21,7 +21,11 @@ const MOBILE_NAV = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/discover', label: 'Discover', icon: Compass },
   { to: '/search', label: 'Search', icon: Search },
+  { to: '/listen', label: 'Listen', icon: AudioLines },
   { to: '/library', label: 'Library', icon: Library },
+  { to: '/create', label: 'Create', icon: Upload },
+  { to: '/templates', label: 'Styles', icon: Clapperboard },
+  { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
 function Shell() {
