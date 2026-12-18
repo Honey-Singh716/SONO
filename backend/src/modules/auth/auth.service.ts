@@ -47,7 +47,7 @@ export async function registerUser(
   pin: string,
   displayName: string | undefined,
   meta: { ip: string; userAgent?: string },
-): { user: AuthUser; sessionToken: string; csrfToken: string } {
+): Promise<{ user: AuthUser; sessionToken: string; csrfToken: string }> {
   const phone = normalizePhone(rawPhone);
   if (!isValidPhone(phone)) {
     throw new ApiError(400, 'Enter a valid phone number (8–15 digits, optional +).', 'invalid_phone');
@@ -102,7 +102,7 @@ export async function loginUser(
   rawPhone: string,
   pin: string,
   meta: { ip: string; userAgent?: string },
-): { user: AuthUser; sessionToken: string; csrfToken: string } {
+): Promise<{ user: AuthUser; sessionToken: string; csrfToken: string }> {
   const phone = normalizePhone(rawPhone);
   if (!isValidPhone(phone)) {
     throw new ApiError(400, 'Enter a valid phone number (8–15 digits, optional +).', 'invalid_phone');
