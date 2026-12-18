@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { privateDb } from '../../database/privateDb.ts';
+import { store } from '../../database/userStore.ts';
 import { DEFAULT_SETTINGS } from '../../../../shared/constants/index.ts';
 import type { AuthUser, Playlist, Settings, Track, UserStateBundle, VisualPreset } from '../../../../shared/types/index.ts';
 import { listLikedTrackIds, listRecentHistoryIds, listUserCatalogTracks, upsertUserCatalogTracks } from '../library/library.service.ts';
 import { createUserPlaylist, listUserPlaylists } from '../playlists/playlists.service.ts';
 import { listUserPrivateTracks } from '../uploads/uploads.service.ts';
 
-export function getUserStateBundle(user: AuthUser): UserStateBundle {
-  const prefRow = privateDb.prepare(`
-    SELECT settings_json, queue_ids_json, queue_index FROM user_preferences WHERE user_id = ?
-  `).get(user.id) as { settings_json: string; queue_ids_json: string; queue_index: number } | undefined;
+export async function getUserStateBundle(user: AuthUser): Promise<UserStateBundle> {
+  const prefRow = await store.getPreferences(user.id);
 
   let settings: Partial<Settings> = { ...DEFAULT_SETTINGS };
   if (prefRow?.settings_json) {
@@ -25,9 +23,7 @@ export function getUserStateBundle(user: AuthUser): UserStateBundle {
     } catch { /* empty */ }
   }
 
-  const presetRows = privateDb.prepare(`
-    SELECT configuration_json FROM visual_presets WHERE user_id = ? ORDER BY created_at DESC
-  `).all(user.id) as Array<{ configuration_json: string }>;
+  const presetRows = await store.listPresets(user.id);
   const presets: VisualPreset[] = [];
   for (const row of presetRows) {
     try {
@@ -35,33 +31,38 @@ export function getUserStateBundle(user: AuthUser): UserStateBundle {
     } catch { /* skip */ }
   }
 
+  const [tracks, catalogTracks, playlists, likedTrackIds, recentIds] = await Promise.all([
+    listUserPrivateTracks(user.id),
+    listUserCatalogTracks(user.id),
+    listUserPlaylists(user.id),
+    listLikedTrackIds(user.id),
+    listRecentHistoryIds(user.id),
+  ]);
+
   return {
     user,
     settings,
-    tracks: listUserPrivateTracks(user.id),
-    catalogTracks: listUserCatalogTracks(user.id),
-    playlists: listUserPlaylists(user.id),
-    likedTrackIds: listLikedTrackIds(user.id),
-    recentIds: listRecentHistoryIds(user.id),
+    tracks,
+    catalogTracks,
+    playlists,
+    likedTrackIds,
+    recentIds,
     presets,
     queueIds,
     queueIndex: prefRow?.queue_index ?? 0,
   };
 }
 
-export function updateUserPreferences(
+export async function updateUserPreferences(
   userId: string,
   input: { settings?: Partial<Settings>; queueIds?: string[]; queueIndex?: number },
-): void {
-  const now = Date.now();
-  const row = privateDb.prepare(
-    'SELECT settings_json, queue_ids_json, queue_index FROM user_preferences WHERE user_id = ?',
-  ).get(userId) as { settings_json: string; queue_ids_json: string; queue_index: number } | undefined;
+): Promise<void> {
+  const prefRow = await store.getPreferences(userId);
 
   let currentSettings: Partial<Settings> = { ...DEFAULT_SETTINGS };
-  if (row?.settings_json) {
+  if (prefRow?.settings_json) {
     try {
-      currentSettings = { ...DEFAULT_SETTINGS, ...(JSON.parse(row.settings_json) as Partial<Settings>) };
+      currentSettings = { ...DEFAULT_SETTINGS, ...(JSON.parse(prefRow.settings_json) as Partial<Settings>) };
     } catch { /* fallback */ }
   }
 
@@ -71,24 +72,16 @@ export function updateUserPreferences(
   const nextQueueIds = Array.isArray(input.queueIds)
     ? input.queueIds.filter((id) => typeof id === 'string' && id.length <= 300).slice(0, 500)
     : (() => {
-        try { return JSON.parse(row?.queue_ids_json ?? '[]') as string[]; } catch { return []; }
+        try { return JSON.parse(prefRow?.queue_ids_json ?? '[]') as string[]; } catch { return []; }
       })();
   const nextQueueIndex = typeof input.queueIndex === 'number' && Number.isInteger(input.queueIndex) && input.queueIndex >= 0
     ? Math.min(input.queueIndex, Math.max(0, nextQueueIds.length - 1))
-    : (row?.queue_index ?? 0);
+    : (prefRow?.queue_index ?? 0);
 
-  privateDb.prepare(`
-    INSERT INTO user_preferences(user_id, settings_json, queue_ids_json, queue_index, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET
-      settings_json = excluded.settings_json,
-      queue_ids_json = excluded.queue_ids_json,
-      queue_index = excluded.queue_index,
-      updated_at = excluded.updated_at
-  `).run(userId, JSON.stringify(nextSettings), JSON.stringify(nextQueueIds), nextQueueIndex, now);
+  await store.upsertPreferences(userId, JSON.stringify(nextSettings), JSON.stringify(nextQueueIds), nextQueueIndex);
 }
 
-export function saveUserPreset(userId: string, preset: Omit<VisualPreset, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): VisualPreset[] {
+export async function saveUserPreset(userId: string, preset: Omit<VisualPreset, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): Promise<VisualPreset[]> {
   const name = preset.name.trim().slice(0, 80);
   if (!name) return listUserPresets(userId);
   const now = Date.now();
@@ -106,34 +99,21 @@ export function saveUserPreset(userId: string, preset: Omit<VisualPreset, 'id' |
     updatedAt: now,
   };
 
-  privateDb.exec('BEGIN');
-  try {
-    privateDb.prepare('DELETE FROM visual_presets WHERE user_id = ? AND lower(name) = lower(?)').run(userId, name);
-    privateDb.prepare(`
-      INSERT INTO visual_presets(id, user_id, name, visual_style, template_id, configuration_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(full.id, userId, full.name, full.visualStyle, full.lyricTemplate, JSON.stringify(full), full.createdAt, now);
-    privateDb.exec('COMMIT');
-  } catch (error) {
-    privateDb.exec('ROLLBACK');
-    throw error;
-  }
+  await store.savePreset(userId, full, now);
   return listUserPresets(userId);
 }
 
-export function deleteUserPreset(userId: string, presetId: string): VisualPreset[] {
-  privateDb.prepare('DELETE FROM visual_presets WHERE id = ? AND user_id = ?').run(presetId, userId);
+export async function deleteUserPreset(userId: string, presetId: string): Promise<VisualPreset[]> {
+  await store.deletePreset(userId, presetId);
   return listUserPresets(userId);
 }
 
-export function listUserPresets(userId: string): VisualPreset[] {
-  const rows = privateDb.prepare(
-    'SELECT configuration_json FROM visual_presets WHERE user_id = ? ORDER BY created_at DESC',
-  ).all(userId) as Array<{ configuration_json: string }>;
+export async function listUserPresets(userId: string): Promise<VisualPreset[]> {
+  const rows = await store.listPresets(userId);
   return rows.map((r) => JSON.parse(r.configuration_json) as VisualPreset);
 }
 
-export function migrateLocalBrowserState(
+export async function migrateLocalBrowserState(
   userId: string,
   payload: {
     settings?: Partial<Settings>;
@@ -145,22 +125,22 @@ export function migrateLocalBrowserState(
     queueIds?: string[];
     queueIndex?: number;
   },
-): void {
+): Promise<void> {
   if (payload.settings || payload.queueIds) {
-    updateUserPreferences(userId, {
+    await updateUserPreferences(userId, {
       settings: payload.settings,
       queueIds: payload.queueIds,
       queueIndex: payload.queueIndex,
     });
   }
   if (Array.isArray(payload.catalogTracks) && payload.catalogTracks.length) {
-    upsertUserCatalogTracks(userId, payload.catalogTracks.slice(0, 200));
+    await upsertUserCatalogTracks(userId, payload.catalogTracks.slice(0, 200));
   }
   if (Array.isArray(payload.playlists)) {
     for (const pl of payload.playlists.slice(0, 100)) {
       if (!pl?.name) continue;
       try {
-        createUserPlaylist(userId, {
+        await createUserPlaylist(userId, {
           id: pl.id,
           name: pl.name,
           description: pl.description,
@@ -174,29 +154,23 @@ export function migrateLocalBrowserState(
   }
   if (Array.isArray(payload.likedTrackIds)) {
     const now = Date.now();
-    const stmt = privateDb.prepare('INSERT OR IGNORE INTO liked_tracks(user_id, track_id, liked_at) VALUES (?, ?, ?)');
     for (const id of payload.likedTrackIds.slice(0, 500)) {
-      if (typeof id === 'string' && id.trim()) stmt.run(userId, id, now);
+      if (typeof id === 'string' && id.trim()) await store.addLiked(userId, id, now);
     }
   }
   if (Array.isArray(payload.recentIds)) {
     const base = Date.now();
-    const stmt = privateDb.prepare(`
-      INSERT INTO listening_history(id, user_id, track_id, played_at, listened_duration_ms)
-      VALUES (?, ?, ?, ?, 0)
-    `);
-    const existing = listRecentHistoryIds(userId, 50);
-    if (!existing.length) {
-      payload.recentIds.slice(0, 30).forEach((id, index) => {
+    if (!(await store.hasRecentHistory(userId))) {
+      for (const [index, id] of payload.recentIds.slice(0, 30).entries()) {
         if (typeof id === 'string' && id.trim()) {
-          stmt.run(randomUUID(), userId, id, base - index * 1000);
+          await store.recordHistory(userId, randomUUID(), id, base - index * 1000, 0);
         }
-      });
+      }
     }
   }
   if (Array.isArray(payload.presets)) {
     for (const preset of payload.presets.slice(0, 50)) {
-      if (preset?.name) saveUserPreset(userId, preset);
+      if (preset?.name) await saveUserPreset(userId, preset);
     }
   }
 }

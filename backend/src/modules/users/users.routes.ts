@@ -31,7 +31,7 @@ export async function handleMeRoutes(
   // GET /api/v1/me/state
   if (method === 'GET' && sub === 'state') {
     response.setHeader('Cache-Control', 'no-store');
-    sendJson(response, 200, getUserStateBundle(ctx.user));
+    sendJson(response, 200, await getUserStateBundle(ctx.user));
     return true;
   }
 
@@ -47,8 +47,8 @@ export async function handleMeRoutes(
       queueIds?: string[];
       queueIndex?: number;
     }>(request, 2 * 1024 * 1024);
-    migrateLocalBrowserState(ctx.user.id, body);
-    sendJson(response, 200, getUserStateBundle(ctx.user));
+    await migrateLocalBrowserState(ctx.user.id, body);
+    sendJson(response, 200, await getUserStateBundle(ctx.user));
     return true;
   }
 
@@ -59,7 +59,7 @@ export async function handleMeRoutes(
       queueIds?: string[];
       queueIndex?: number;
     }>(request);
-    updateUserPreferences(ctx.user.id, body);
+    await updateUserPreferences(ctx.user.id, body);
     sendJson(response, 200, { ok: true });
     return true;
   }
@@ -68,7 +68,7 @@ export async function handleMeRoutes(
   if (method === 'POST' && sub === 'catalog-tracks') {
     const body = await readJsonBody<{ tracks?: Track[] }>(request, 1024 * 1024);
     if (!Array.isArray(body.tracks)) throw new ApiError(400, 'tracks array is required.', 'invalid_payload');
-    upsertUserCatalogTracks(ctx.user.id, body.tracks);
+    await upsertUserCatalogTracks(ctx.user.id, body.tracks);
     sendJson(response, 200, { ok: true });
     return true;
   }
@@ -76,16 +76,16 @@ export async function handleMeRoutes(
   // GET/POST /api/v1/me/liked-tracks
   if (sub === 'liked-tracks') {
     if (method === 'GET') {
-      sendJson(response, 200, { trackIds: listLikedTrackIds(ctx.user.id) });
+      sendJson(response, 200, { trackIds: await listLikedTrackIds(ctx.user.id) });
       return true;
     }
     if (method === 'POST') {
       const body = await readJsonBody<{ trackId?: string; liked?: boolean }>(request);
       const trackId = String(body.trackId ?? '').trim();
       if (!trackId) throw new ApiError(400, 'trackId is required.', 'invalid_track');
-      const current = listLikedTrackIds(ctx.user.id);
+      const current = await listLikedTrackIds(ctx.user.id);
       const nextLiked = typeof body.liked === 'boolean' ? body.liked : !current.includes(trackId);
-      const trackIds = setTrackLiked(ctx.user.id, trackId, nextLiked);
+      const trackIds = await setTrackLiked(ctx.user.id, trackId, nextLiked);
       sendJson(response, 200, { trackIds, liked: nextLiked });
       return true;
     }
@@ -94,14 +94,14 @@ export async function handleMeRoutes(
   // GET/POST /api/v1/me/history
   if (sub === 'history') {
     if (method === 'GET') {
-      sendJson(response, 200, { trackIds: listRecentHistoryIds(ctx.user.id) });
+      sendJson(response, 200, { trackIds: await listRecentHistoryIds(ctx.user.id) });
       return true;
     }
     if (method === 'POST') {
       const body = await readJsonBody<{ trackId?: string; listenedMs?: number }>(request);
       const trackId = String(body.trackId ?? '').trim();
       if (!trackId) throw new ApiError(400, 'trackId is required.', 'invalid_track');
-      const trackIds = recordListeningHistory(ctx.user.id, trackId, body.listenedMs);
+      const trackIds = await recordListeningHistory(ctx.user.id, trackId, body.listenedMs);
       sendJson(response, 200, { trackIds });
       return true;
     }
@@ -112,12 +112,12 @@ export async function handleMeRoutes(
     if (method === 'POST') {
       const body = await readJsonBody<Omit<VisualPreset, 'id' | 'createdAt'> & { id?: string; createdAt?: number }>(request);
       if (!body.name?.trim()) throw new ApiError(400, 'Preset name is required.', 'invalid_preset');
-      const presets = saveUserPreset(ctx.user.id, body);
+      const presets = await saveUserPreset(ctx.user.id, body);
       sendJson(response, 201, { presets });
       return true;
     }
     if (method === 'DELETE' && subId) {
-      const presets = deleteUserPreset(ctx.user.id, subId);
+      const presets = await deleteUserPreset(ctx.user.id, subId);
       sendJson(response, 200, { presets });
       return true;
     }

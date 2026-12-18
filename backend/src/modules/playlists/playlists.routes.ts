@@ -24,7 +24,7 @@ export async function handlePlaylistRoutes(
   const sub = segments[2];
 
   if (method === 'GET' && !playlistId) {
-    sendJson(response, 200, { items: listUserPlaylists(ctx.user.id) });
+    sendJson(response, 200, { items: await listUserPlaylists(ctx.user.id) });
     return true;
   }
 
@@ -38,7 +38,7 @@ export async function handlePlaylistRoutes(
       favorite?: boolean;
       createdAt?: number;
     }>(request, config.maxUploadArtworkBytes * 2);
-    const playlist = createUserPlaylist(ctx.user.id, {
+    const playlist = await createUserPlaylist(ctx.user.id, {
       id: body.id,
       name: String(body.name ?? ''),
       description: body.description,
@@ -60,13 +60,13 @@ export async function handlePlaylistRoutes(
       artwork?: string;
       favorite?: boolean;
     }>(request, config.maxUploadArtworkBytes * 2);
-    const playlist = updateUserPlaylist(ctx.user.id, playlistId, body);
+    const playlist = await updateUserPlaylist(ctx.user.id, playlistId, body);
     sendJson(response, 200, { playlist });
     return true;
   }
 
   if (method === 'DELETE' && !sub) {
-    const deleted = deleteUserPlaylist(ctx.user.id, playlistId);
+    const deleted = await deleteUserPlaylist(ctx.user.id, playlistId);
     if (!deleted) throw new ApiError(404, 'Playlist not found.', 'not_found');
     sendJson(response, 200, { ok: true });
     return true;
@@ -76,14 +76,14 @@ export async function handlePlaylistRoutes(
     if (method === 'POST') {
       const body = await readJsonBody<{ trackIds?: string[] }>(request);
       const trackIds = Array.isArray(body.trackIds) ? body.trackIds : [];
-      const playlist = addTracksToPlaylist(ctx.user.id, playlistId, trackIds);
+      const playlist = await addTracksToPlaylist(ctx.user.id, playlistId, trackIds);
       sendJson(response, 200, { playlist });
       return true;
     }
     if (method === 'DELETE') {
       const body = await readJsonBody<{ trackIds?: string[] }>(request);
       const trackIds = Array.isArray(body.trackIds) ? body.trackIds : [];
-      const playlist = removeTracksFromPlaylist(ctx.user.id, playlistId, trackIds);
+      const playlist = await removeTracksFromPlaylist(ctx.user.id, playlistId, trackIds);
       sendJson(response, 200, { playlist });
       return true;
     }
@@ -94,7 +94,7 @@ export async function handlePlaylistRoutes(
     if (!Number.isInteger(body.from) || !Number.isInteger(body.to)) {
       throw new ApiError(400, 'Reorder indices must be integers.', 'invalid_reorder');
     }
-    const playlist = reorderPlaylistTracks(ctx.user.id, playlistId, body.from!, body.to!);
+    const playlist = await reorderPlaylistTracks(ctx.user.id, playlistId, body.from!, body.to!);
     sendJson(response, 200, { playlist });
     return true;
   }

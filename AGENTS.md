@@ -40,3 +40,9 @@ Immersive music listening app: React + TypeScript + Vite. Audio-reactive canvas 
 - `Track.lyricsStatus` extended: none|lrc|manual|embedded|provider|searching|unavailable|failed; `Track.lyricsMeta` stores provenance.
 - Create page: per-file lyrics detection during processing + background `autoDetectLyrics` after save; per-row lyrics status badge.
 - `LyricsPanel` component on Listen page: current/upcoming lines, auto-scroll, source+confidence, paste-LRC, "Looks right" verify, Edit → LyricEditor. Status-aware hint replaces static "Add lyrics".
+
+## Supabase backend (added)
+- `backend/src/database/supabase.ts` — service-role client, enabled when `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` are set.
+- `backend/src/database/userStore.ts` — async user-data store; SQLite (`privateDb`) fallback vs Supabase Postgres. Service-role bypasses RLS → every query filters by server-verified `user_id`.
+- `backend/src/database/mediaStore.ts` — audio/artwork objects → Supabase Storage buckets (`sono-audio`/`sono-artwork`) or local `storageDir`. `/api/v1/uploads/:id/audio|artwork` 302-redirects to fresh signed URLs in Supabase mode.
+- `supabase/migrations/0001_sono_init.sql` — schema + RLS (default-deny). Auth (phone+PIN, sessions) and transient lyrics jobs stay in SQLite.

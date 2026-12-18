@@ -1,8 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { config } from '../../config/env.ts';
-import { privateDb } from '../../database/privateDb.ts';
 import { requireAuth, type AuthContext } from '../../middleware/auth.ts';
 import { ApiError, decodeHeader, readBody, readJsonBody, sendJson } from '../../utils/http.ts';
 import {
@@ -12,12 +9,12 @@ import {
   getUserPrivateTrackRow,
   listUserPrivateTracks,
   servePrivateTrackArtwork,
+  setPrivateTrackArtwork,
   streamPrivateTrackAudio,
   updatePrivateTrack,
   type CreateUploadInput,
 } from './uploads.service.ts';
 import type { Track } from '../../../../shared/types/index.ts';
-import { safeStoragePath } from '../../security/uploadValidation.ts';
 
 export async function handleUploadRoutes(
   request: IncomingMessage,
@@ -32,7 +29,7 @@ export async function handleUploadRoutes(
 
   // GET /api/v1/uploads
   if (method === 'GET' && !trackId) {
-    sendJson(response, 200, { items: listUserPrivateTracks(ctx.user.id) });
+    sendJson(response, 200, { items: await listUserPrivateTracks(ctx.user.id) });
     return true;
   }
 
@@ -71,7 +68,7 @@ export async function handleUploadRoutes(
       lyricsOffset: parsedMeta.lyricsOffset,
       createdAt: parsedMeta.createdAt,
     };
-    const created = createPrivateUpload(ctx.user.id, input, audioBuffer);
+    const created = await createPrivateUpload(ctx.user.id, input, audioBuffer);
     sendJson(response, 201, { track: created });
     return true;
   }
@@ -81,21 +78,15 @@ export async function handleUploadRoutes(
   // POST /api/v1/uploads/:id/artwork (optional separate artwork upload for large embedded art)
   if (method === 'POST' && sub === 'artwork') {
     const body = await readJsonBody<{ artworkDataUrl?: string }>(request, config.maxUploadArtworkBytes * 2);
-    const row = getUserPrivateTrackRow(ctx.user.id, trackId);
-    if (!row) throw new ApiError(404, 'Track not found.', 'not_found');
     if (typeof body.artworkDataUrl === 'string' && body.artworkDataUrl.trim()) {
       const decoded = decodeSafeDataImage(body.artworkDataUrl.trim(), config.maxUploadArtworkBytes);
       if (!decoded) {
         throw new ApiError(415, 'Artwork must be a valid PNG, JPEG, WebP, or GIF image under 5 MB.', 'invalid_image');
       }
-      const key = `private/${ctx.user.id}/artwork/${trackId}${decoded.extension}`;
-      const path = safeStoragePath(config.storageDir, 'private', ctx.user.id, 'artwork', `${trackId}${decoded.extension}`);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, decoded.buffer);
-      privateDb.prepare(`
-        UPDATE private_tracks SET artwork_storage_key = ?, artwork_mime = ?, artwork_bytes = ?, updated_at = ?
-        WHERE id = ? AND user_id = ?
-      `).run(key, decoded.mime, decoded.buffer.length, Date.now(), trackId, ctx.user.id);
+      await setPrivateTrackArtwork(ctx.user.id, trackId, decoded);
+    } else {
+      const row = await getUserPrivateTrackRow(ctx.user.id, trackId);
+      if (!row) throw new ApiError(404, 'Track not found.', 'not_found');
     }
     sendJson(response, 200, { ok: true });
     return true;
@@ -103,27 +94,27 @@ export async function handleUploadRoutes(
 
   // GET /api/v1/uploads/:id/audio
   if (method === 'GET' && sub === 'audio') {
-    streamPrivateTrackAudio(ctx.user.id, trackId, request.headers.range, response);
+    await streamPrivateTrackAudio(ctx.user.id, trackId, request.headers.range, response);
     return true;
   }
 
   // GET /api/v1/uploads/:id/artwork
   if (method === 'GET' && sub === 'artwork') {
-    servePrivateTrackArtwork(ctx.user.id, trackId, response);
+    await servePrivateTrackArtwork(ctx.user.id, trackId, response);
     return true;
   }
 
   // PATCH /api/v1/uploads/:id
   if (method === 'PATCH' && !sub) {
     const patch = await readJsonBody<Partial<Track>>(request, 512 * 1024);
-    const updated = updatePrivateTrack(ctx.user.id, trackId, patch);
+    const updated = await updatePrivateTrack(ctx.user.id, trackId, patch);
     sendJson(response, 200, { track: updated });
     return true;
   }
 
   // DELETE /api/v1/uploads/:id
   if (method === 'DELETE' && !sub) {
-    const deleted = deletePrivateTrack(ctx.user.id, trackId);
+    const deleted = await deletePrivateTrack(ctx.user.id, trackId);
     if (!deleted) throw new ApiError(404, 'Track not found.', 'not_found');
     sendJson(response, 200, { ok: true });
     return true;

@@ -15,6 +15,7 @@ import { handlePlaylistRoutes } from './modules/playlists/playlists.routes.ts';
 import { handleUploadRoutes } from './modules/uploads/uploads.routes.ts';
 import { handleMeRoutes } from './modules/users/users.routes.ts';
 import { ApiError, decodeSegment, sendJson } from './utils/http.ts';
+import { isSupabaseBackend } from './database/userStore.ts';
 import { logError } from './utils/logger.ts';
 
 export function createAppHandler(catalog = new CatalogService()) {
@@ -59,6 +60,7 @@ export function createAppHandler(catalog = new CatalogService()) {
           databases: {
             universal: 'connected',
             private: 'connected',
+            supabase: isSupabaseBackend() ? 'postgres+storage' : 'disabled (sqlite fallback)',
           },
           providers: {
             openverse: true,

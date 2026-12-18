@@ -40,6 +40,10 @@ export interface AppConfig {
   maxUploadAudioBytes: number;
   maxUploadArtworkBytes: number;
   userQuotaBytes: number;
+  supabaseUrl: string;
+  supabaseServiceRoleKey: string;
+  supabaseAudioBucket: string;
+  supabaseArtworkBucket: string;
 }
 
 function positiveInt(value: string | undefined, fallback: number): number {
@@ -238,6 +242,10 @@ export function loadConfig(): AppConfig {
     maxUploadAudioBytes: positiveInt(process.env.MAX_UPLOAD_AUDIO_BYTES, 150 * 1024 * 1024),
     maxUploadArtworkBytes: positiveInt(process.env.MAX_UPLOAD_ARTWORK_BYTES, 5 * 1024 * 1024),
     userQuotaBytes: positiveInt(process.env.USER_STORAGE_QUOTA_BYTES, 1024 * 1024 * 1024),
+    supabaseUrl: process.env.SUPABASE_URL?.trim().replace(/\/+$/, '') || '',
+    supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '',
+    supabaseAudioBucket: process.env.SUPABASE_AUDIO_BUCKET?.trim() || 'sono-audio',
+    supabaseArtworkBucket: process.env.SUPABASE_ARTWORK_BUCKET?.trim() || 'sono-artwork',
   };
 }
 

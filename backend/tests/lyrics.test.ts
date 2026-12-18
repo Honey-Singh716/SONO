@@ -39,9 +39,9 @@ test('transcript validation keeps provider timestamps and rejects invalid segmen
   assert.deepEqual(result.lines[0].words?.map((word) => word.start), [1.3, 1.7, 2.1]);
 });
 
-test('upload transcription requires explicit consent and rejects provider tracks', () => {
-  assert.throws(
-    () => submitUploadTranscription('local-track', {
+test('upload transcription requires explicit consent and rejects provider tracks', async () => {
+  await assert.rejects(
+    submitUploadTranscription('local-track', {
       title: 'Test',
       artist: 'Artist',
       duration: 10,
@@ -50,8 +50,8 @@ test('upload transcription requires explicit consent and rejects provider tracks
     }, Buffer.from([1]), false),
     (error: unknown) => error instanceof Error && 'status' in error && error.status === 400,
   );
-  assert.throws(
-    () => submitUploadTranscription('jamendo:track-1', {
+  await assert.rejects(
+    submitUploadTranscription('jamendo:track-1', {
       title: 'Test',
       artist: 'Artist',
       duration: 10,
@@ -136,7 +136,7 @@ test('universal lyrics DB stores transcripts once and serves any user with zero 
       INSERT OR IGNORE INTO users(id, phone, phone_normalized, pin_hash, created_at, updated_at)
       VALUES ('user-b', '+15550009999', '+15550009999', 'test-hash', 1, 1)
     `).run();
-    const cachedJob = submitUploadTranscription('user-b-copy', {
+    const cachedJob = await submitUploadTranscription('user-b-copy', {
       title: 'Renamed Track',
       artist: 'Someone Else',
       duration: 290,

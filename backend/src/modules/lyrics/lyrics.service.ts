@@ -4,6 +4,7 @@ import { basename, extname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { config } from '../../config/env.ts';
 import { privateDb } from '../../database/privateDb.ts';
+import { store } from '../../database/userStore.ts';
 import { universalDb } from '../../database/universalDb.ts';
 import { safeStoragePath } from '../../security/uploadValidation.ts';
 import {
@@ -115,41 +116,37 @@ export function getSharedLyrics(trackId: string): ServerLyrics | null {
   return { ...record, lines: JSON.parse(lines_json) as LyricLine[] };
 }
 
-export function getPrivateLyrics(userId: string, trackId: string): ServerLyrics | null {
-  const row = privateDb.prepare(`
-    SELECT track_id AS trackId, source, status, granularity,
-      language, confidence, lines_json, updated_at AS updatedAt
-    FROM private_lyrics WHERE user_id = ? AND track_id = ?
-  `).get(userId, trackId) as (Omit<ServerLyrics, 'lines'> & { lines_json: string }) | undefined;
+export async function getPrivateLyrics(userId: string, trackId: string): Promise<ServerLyrics | null> {
+  const row = await store.getPrivateLyrics(userId, trackId);
   if (!row) return null;
-  const { lines_json, ...record } = row;
-  return { ...record, lines: JSON.parse(lines_json) as LyricLine[] };
+  return {
+    trackId: row.track_id,
+    source: row.source as ServerLyrics['source'],
+    status: row.status as ServerLyrics['status'],
+    granularity: row.granularity as ServerLyrics['granularity'],
+    language: row.language,
+    confidence: row.confidence,
+    lines: JSON.parse(row.lines_json) as LyricLine[],
+    updatedAt: row.updated_at,
+  };
 }
 
-export function savePrivateLyrics(userId: string, record: ServerLyrics): void {
-  privateDb.prepare(`
-    INSERT INTO private_lyrics(user_id, track_id, source, status, granularity, language, confidence, lines_json, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, track_id) DO UPDATE SET
-      source = excluded.source, status = excluded.status, granularity = excluded.granularity,
-      language = excluded.language, confidence = excluded.confidence,
-      lines_json = excluded.lines_json, updated_at = excluded.updated_at
-  `).run(
-    userId,
-    record.trackId,
-    record.source,
-    record.status,
-    record.granularity,
-    record.language,
-    record.confidence,
-    JSON.stringify(record.lines),
-    record.updatedAt,
-  );
+export async function savePrivateLyrics(userId: string, record: ServerLyrics): Promise<void> {
+  await store.upsertPrivateLyrics(userId, {
+    trackId: record.trackId,
+    source: record.source,
+    status: record.status,
+    granularity: record.granularity,
+    language: record.language ?? null,
+    confidence: record.confidence ?? null,
+    linesJson: JSON.stringify(record.lines),
+    updatedAt: record.updatedAt,
+  });
 }
 
-export function getLyricsStatus(trackId: string, userId?: string): LyricsJobStatus {
+export async function getLyricsStatus(trackId: string, userId?: string): Promise<LyricsJobStatus> {
   if (isCatalogTrackId(trackId)) {
-    const privateOverride = userId ? getPrivateLyrics(userId, trackId) : null;
+    const privateOverride = userId ? await getPrivateLyrics(userId, trackId) : null;
     let sharedLyrics = getSharedLyrics(trackId);
     if (!sharedLyrics && !privateOverride) {
       const catalogTrack = universalDb.prepare(
@@ -194,11 +191,9 @@ export function getLyricsStatus(trackId: string, userId?: string): LyricsJobStat
     SELECT id, status, attempts, error, created_at AS createdAt, updated_at AS updatedAt
     FROM private_lyrics_jobs WHERE user_id = ? AND track_id = ? ORDER BY created_at DESC LIMIT 1
   `).get(userId, trackId) as LyricsJobStatus['job'];
-  let lyrics = getPrivateLyrics(userId, trackId);
+  let lyrics = await getPrivateLyrics(userId, trackId);
   if (!lyrics) {
-    const privTrack = privateDb.prepare(`
-      SELECT artist, title, duration FROM private_tracks WHERE user_id = ? AND id = ? LIMIT 1
-    `).get(userId, trackId) as { artist: string; title: string; duration: number | null } | undefined;
+    const privTrack = await store.getPrivateTrackMeta(userId, trackId);
     if (privTrack) {
       const universalHit = findUniversalSongLyrics({
         artist: privTrack.artist,
@@ -236,7 +231,7 @@ export function maxAllowedTranscriptionBytes(mode = getTranscriptionMode()): num
   return mode === 'local' ? config.localWhisperMaxBytes : config.transcriptionMaxBytes;
 }
 
-export function submitUploadTranscription(
+export async function submitUploadTranscription(
   trackId: string,
   metadata: UploadMetadata,
   audio: Buffer,
@@ -251,9 +246,7 @@ export function submitUploadTranscription(
     throw new LyricsError(400, 'Explicit audio-processing consent is required.');
   }
 
-  const ownerRow = privateDb.prepare('SELECT user_id FROM private_tracks WHERE id = ?').get(trackId) as
-    | { user_id: string }
-    | undefined;
+  const ownerRow = await store.findTrackOwner(trackId);
   if (ownerRow && ownerRow.user_id !== userId) {
     throw new LyricsError(403, 'You do not have permission to transcribe this private track.');
   }
@@ -272,7 +265,7 @@ export function submitUploadTranscription(
   if (!format) throw new LyricsError(415, 'The upload is not a supported audio file.');
 
   const audioSha256 = sha256Hex(audio);
-  const existingPrivate = getPrivateLyrics(userId, trackId);
+  const existingPrivate = await getPrivateLyrics(userId, trackId);
   if (existingPrivate?.lines.length) {
     return { id: '', status: 'completed' as const, duplicate: true, cached: true };
   }
@@ -283,7 +276,7 @@ export function submitUploadTranscription(
     durationSec: metadata.duration,
   });
   if (universalHit?.lines.length) {
-    savePrivateLyrics(userId, {
+    await savePrivateLyrics(userId, {
       trackId,
       source: universalHit.source,
       status: universalHit.status,
@@ -530,7 +523,7 @@ async function processJob(job: JobRow, isPrivate: boolean): Promise<void> {
         updatedAt: Date.now(),
       };
       if (isPrivate && job.user_id) {
-        savePrivateLyrics(job.user_id, reused);
+        await savePrivateLyrics(job.user_id, reused);
       } else {
         universalDb.prepare(`
           INSERT INTO lyrics(track_id, source, status, granularity, language, confidence, lines_json, rights_status, updated_at)
@@ -576,7 +569,7 @@ async function processJob(job: JobRow, isPrivate: boolean): Promise<void> {
           updatedAt: Date.now(),
         };
         if (isPrivate && job.user_id) {
-          savePrivateLyrics(job.user_id, record);
+          await savePrivateLyrics(job.user_id, record);
         }
         // Always persist transcriptions to the universal catalog so anyone can reuse them immediately.
         saveUniversalSongLyrics({

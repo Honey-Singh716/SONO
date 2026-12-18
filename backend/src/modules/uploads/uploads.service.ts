@@ -1,49 +1,18 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { config } from '../../config/env.ts';
-import { privateDb } from '../../database/privateDb.ts';
-import { inspectAudio, inspectRasterImage, safeStoragePath } from '../../security/uploadValidation.ts';
+import { store, type TrackRow, type TrackLyricsRow } from '../../database/userStore.ts';
+import {
+  mediaDelete,
+  mediaGet,
+  mediaLocalFile,
+  mediaLocalStream,
+  mediaPut,
+  mediaSignedUrl,
+} from '../../database/mediaStore.ts';
+import { inspectAudio, inspectRasterImage } from '../../security/uploadValidation.ts';
 import { ApiError } from '../../utils/http.ts';
 import type { LyricLine, LyricsMeta, StyleId, Track } from '../../../../shared/types/index.ts';
-
-interface PrivateTrackRow {
-  id: string;
-  user_id: string;
-  title: string;
-  artist: string;
-  album: string | null;
-  year: string | null;
-  format: string | null;
-  duration: number | null;
-  waveform_json: string | null;
-  audio_storage_key: string | null;
-  audio_mime: string | null;
-  audio_bytes: number;
-  artwork_storage_key: string | null;
-  artwork_mime: string | null;
-  artwork_bytes: number;
-  style: string;
-  favorite: number;
-  lyrics_status: string;
-  lyrics_meta_json: string | null;
-  lyrics_text: string | null;
-  lyrics_offset: number;
-  created_at: number;
-  updated_at: number;
-}
-
-interface PrivateLyricsRow {
-  track_id: string;
-  source: string;
-  status: string;
-  granularity: string;
-  language: string | null;
-  confidence: number | null;
-  lines_json: string;
-  updated_at: number;
-}
 
 export interface CreateUploadInput {
   id?: string;
@@ -64,32 +33,22 @@ export interface CreateUploadInput {
   createdAt?: number;
 }
 
-export function listUserPrivateTracks(userId: string): Track[] {
-  const rows = privateDb.prepare(`
-    SELECT * FROM private_tracks WHERE user_id = ? ORDER BY created_at DESC
-  `).all(userId) as unknown as PrivateTrackRow[];
-
-  const lyricsRows = privateDb.prepare(`
-    SELECT track_id, source, status, granularity, language, confidence, lines_json, updated_at
-    FROM private_lyrics WHERE user_id = ?
-  `).all(userId) as unknown as PrivateLyricsRow[];
+export async function listUserPrivateTracks(userId: string): Promise<Track[]> {
+  const rows = await store.listPrivateTracks(userId);
+  const lyricsRows = await store.listPrivateLyricsForUser(userId);
   const lyricsByTrack = new Map(lyricsRows.map((row) => [row.track_id, row]));
-
   return rows.map((row) => rowToTrack(row, lyricsByTrack.get(row.id)));
 }
 
-export function getUserPrivateTrackRow(userId: string, trackId: string): PrivateTrackRow | null {
-  const row = privateDb.prepare(`
-    SELECT * FROM private_tracks WHERE id = ? AND user_id = ?
-  `).get(trackId, userId) as PrivateTrackRow | undefined;
-  return row ?? null;
+export async function getUserPrivateTrackRow(userId: string, trackId: string): Promise<TrackRow | null> {
+  return store.getPrivateTrack(userId, trackId);
 }
 
-export function createPrivateUpload(
+export async function createPrivateUpload(
   userId: string,
   meta: CreateUploadInput,
   audioBuffer: Buffer,
-): Track {
+): Promise<Track> {
   if (!audioBuffer.length || audioBuffer.length > config.maxUploadAudioBytes) {
     throw new ApiError(413, `Audio file size must be between 1 byte and ${config.maxUploadAudioBytes} bytes.`, 'invalid_size');
   }
@@ -111,25 +70,22 @@ export function createPrivateUpload(
   }
 
   const totalNewBytes = audioBuffer.length + (artworkBuffer?.length ?? 0);
-  checkAndReserveQuota(userId, totalNewBytes);
+  await checkAndReserveQuota(userId, totalNewBytes);
 
   const trackId = meta.id && /^[0-9a-f-]{8,64}$/i.test(meta.id) ? meta.id : randomUUID();
-  const existing = privateDb.prepare('SELECT id, user_id FROM private_tracks WHERE id = ?').get(trackId) as
-    | { id: string; user_id: string }
-    | undefined;
+  const existing = await store.findTrackOwner(trackId);
   const finalId = existing && existing.user_id !== userId ? randomUUID() : trackId;
   if (existing && existing.user_id === userId) {
-    releaseQuota(userId, totalNewBytes);
-    return listUserPrivateTracks(userId).find((t) => t.id === finalId)!;
+    await releaseQuota(userId, totalNewBytes);
+    const tracks = await listUserPrivateTracks(userId);
+    const found = tracks.find((t) => t.id === finalId);
+    if (found) return found;
   }
 
   const audioStorageKey = `private/${userId}/audio/${finalId}${audioFormat.extension}`;
-  const audioFilePath = safeStoragePath(config.storageDir, 'private', userId, 'audio', `${finalId}${audioFormat.extension}`);
   let artworkStorageKey: string | null = null;
-  let artworkFilePath: string | null = null;
   if (artworkBuffer && artworkExt) {
     artworkStorageKey = `private/${userId}/artwork/${finalId}${artworkExt}`;
-    artworkFilePath = safeStoragePath(config.storageDir, 'private', userId, 'artwork', `${finalId}${artworkExt}`);
   }
 
   const now = Date.now();
@@ -141,226 +97,153 @@ export function createPrivateUpload(
     ? meta.waveform.filter((n) => typeof n === 'number' && Number.isFinite(n)).slice(0, 512)
     : [];
   const duration = meta.duration != null && Number.isFinite(meta.duration) && meta.duration > 0 ? meta.duration : null;
+  const createdAt = meta.createdAt && Number.isFinite(meta.createdAt) ? meta.createdAt : now;
 
+  const storedKeys: string[] = [];
+  const row: TrackRow = {
+    id: finalId,
+    user_id: userId,
+    title: cleanTitle,
+    artist: cleanArtist,
+    album: cleanAlbum,
+    year: cleanYear,
+    format: audioFormat.extension.slice(1),
+    duration,
+    waveform_json: waveform.length ? JSON.stringify(waveform) : null,
+    audio_storage_key: audioStorageKey,
+    audio_mime: audioFormat.contentType,
+    audio_bytes: audioBuffer.length,
+    artwork_storage_key: artworkStorageKey,
+    artwork_mime: artworkMime,
+    artwork_bytes: artworkBuffer?.length ?? 0,
+    style: meta.style ?? 'cinematic',
+    favorite: meta.favorite ? 1 : 0,
+    lyrics_status: meta.lyricsStatus ?? (meta.lyrics?.length ? 'lrc' : meta.lyricsText ? 'embedded' : 'none'),
+    lyrics_meta_json: meta.lyricsMeta ? JSON.stringify(meta.lyricsMeta) : null,
+    lyrics_text: meta.lyricsText?.slice(0, 100_000) ?? null,
+    lyrics_offset: Number.isFinite(meta.lyricsOffset) ? meta.lyricsOffset! : 0,
+    created_at: createdAt,
+    updated_at: now,
+  };
   try {
-    mkdirSync(dirname(audioFilePath), { recursive: true });
-    writeFileSync(audioFilePath, audioBuffer, { flag: 'wx' });
-    if (artworkBuffer && artworkFilePath) {
-      mkdirSync(dirname(artworkFilePath), { recursive: true });
-      writeFileSync(artworkFilePath, artworkBuffer, { flag: 'wx' });
+    await mediaPut(audioStorageKey, audioBuffer, audioFormat.contentType);
+    storedKeys.push(audioStorageKey);
+    if (artworkBuffer && artworkStorageKey && artworkMime) {
+      await mediaPut(artworkStorageKey, artworkBuffer, artworkMime);
+      storedKeys.push(artworkStorageKey);
     }
 
-    privateDb.exec('BEGIN');
-    try {
-      privateDb.prepare(`
-        INSERT INTO private_tracks(
-          id, user_id, title, artist, album, year, format, duration, waveform_json,
-          audio_storage_key, audio_mime, audio_bytes,
-          artwork_storage_key, artwork_mime, artwork_bytes,
-          style, favorite, lyrics_status, lyrics_meta_json, lyrics_text, lyrics_offset,
-          created_at, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        finalId,
-        userId,
-        cleanTitle,
-        cleanArtist,
-        cleanAlbum,
-        cleanYear,
-        audioFormat.extension.slice(1),
-        duration,
-        waveform.length ? JSON.stringify(waveform) : null,
-        audioStorageKey,
-        audioFormat.contentType,
-        audioBuffer.length,
-        artworkStorageKey,
-        artworkMime,
-        artworkBuffer?.length ?? 0,
-        meta.style ?? 'cinematic',
-        meta.favorite ? 1 : 0,
-        meta.lyricsStatus ?? (meta.lyrics?.length ? 'lrc' : meta.lyricsText ? 'embedded' : 'none'),
-        meta.lyricsMeta ? JSON.stringify(meta.lyricsMeta) : null,
-        meta.lyricsText?.slice(0, 100_000) ?? null,
-        Number.isFinite(meta.lyricsOffset) ? meta.lyricsOffset! : 0,
-        meta.createdAt && Number.isFinite(meta.createdAt) ? meta.createdAt : now,
-        now,
-      );
+    await store.insertPrivateTrack(row);
 
-      if (meta.lyrics?.length) {
-        privateDb.prepare(`
-          INSERT INTO private_lyrics(user_id, track_id, source, status, granularity, language, confidence, lines_json, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(user_id, track_id) DO UPDATE SET
-            source = excluded.source, status = excluded.status, granularity = excluded.granularity,
-            language = excluded.language, confidence = excluded.confidence,
-            lines_json = excluded.lines_json, updated_at = excluded.updated_at
-        `).run(
-          userId,
-          finalId,
-          meta.lyricsMeta?.source ?? 'lrc',
-          meta.lyricsMeta?.status ?? 'ready',
-          meta.lyrics.some((l) => l.words?.length) ? 'word' : 'line',
-          meta.lyricsMeta?.language ?? null,
-          meta.lyricsMeta?.confidence ?? null,
-          JSON.stringify(meta.lyrics),
-          now,
-        );
-      }
-
-      privateDb.exec('COMMIT');
-    } catch (error) {
-      privateDb.exec('ROLLBACK');
-      throw error;
+    if (meta.lyrics?.length) {
+      await store.upsertPrivateLyrics(userId, {
+        trackId: finalId,
+        source: meta.lyricsMeta?.source ?? 'lrc',
+        status: meta.lyricsMeta?.status ?? 'ready',
+        granularity: meta.lyrics.some((l) => l.words?.length) ? 'word' : 'line',
+        language: meta.lyricsMeta?.language ?? null,
+        confidence: meta.lyricsMeta?.confidence ?? null,
+        linesJson: JSON.stringify(meta.lyrics),
+        updatedAt: now,
+      });
     }
   } catch (error) {
-    releaseQuota(userId, totalNewBytes);
-    try { if (existsSync(audioFilePath)) unlinkSync(audioFilePath); } catch { /* ignore */ }
-    try { if (artworkFilePath && existsSync(artworkFilePath)) unlinkSync(artworkFilePath); } catch { /* ignore */ }
+    await releaseQuota(userId, totalNewBytes);
+    for (const key of storedKeys) {
+      try { await mediaDelete(key); } catch { /* ignore */ }
+    }
     throw error;
   }
 
-  const row = getUserPrivateTrackRow(userId, finalId)!;
-  const lyricsRow = privateDb.prepare(
-    'SELECT track_id, source, status, granularity, language, confidence, lines_json, updated_at FROM private_lyrics WHERE user_id = ? AND track_id = ?',
-  ).get(userId, finalId) as PrivateLyricsRow | undefined;
-  return rowToTrack(row, lyricsRow);
+  const lyricsRow = meta.lyrics?.length
+    ? await store.getPrivateLyrics(userId, finalId)
+    : null;
+  return rowToTrack(row, lyricsRow ?? undefined);
 }
 
-export function updatePrivateTrack(userId: string, trackId: string, patch: Partial<Track>): Track {
-  const existing = getUserPrivateTrackRow(userId, trackId);
+export async function updatePrivateTrack(userId: string, trackId: string, patch: Partial<Track>): Promise<Track> {
+  const existing = await getUserPrivateTrackRow(userId, trackId);
   if (!existing) throw new ApiError(404, 'Track not found.', 'not_found');
 
   const now = Date.now();
-  const nextTitle = typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim().slice(0, 200) : existing.title;
-  const nextArtist = typeof patch.artist === 'string' && patch.artist.trim() ? patch.artist.trim().slice(0, 200) : existing.artist;
-  const nextAlbum = patch.album !== undefined ? (patch.album?.trim().slice(0, 200) || null) : existing.album;
-  const nextStyle = typeof patch.style === 'string' ? patch.style : existing.style;
-  const nextFav = typeof patch.favorite === 'boolean' ? (patch.favorite ? 1 : 0) : existing.favorite;
-  const nextLyricsStatus = typeof patch.lyricsStatus === 'string' ? patch.lyricsStatus : existing.lyrics_status;
-  const nextLyricsMeta = patch.lyricsMeta !== undefined
-    ? (patch.lyricsMeta ? JSON.stringify(patch.lyricsMeta) : null)
-    : existing.lyrics_meta_json;
-  const nextLyricsText = patch.lyricsText !== undefined
-    ? (patch.lyricsText?.slice(0, 100_000) ?? null)
-    : existing.lyrics_text;
-  const nextOffset = typeof patch.lyricsOffset === 'number' && Number.isFinite(patch.lyricsOffset)
-    ? patch.lyricsOffset
-    : existing.lyrics_offset;
+  const fields: Record<string, unknown> = {};
+  if (typeof patch.title === 'string' && patch.title.trim()) fields.title = patch.title.trim().slice(0, 200);
+  if (typeof patch.artist === 'string' && patch.artist.trim()) fields.artist = patch.artist.trim().slice(0, 200);
+  if (patch.album !== undefined) fields.album = patch.album?.trim().slice(0, 200) || null;
+  if (typeof patch.style === 'string') fields.style = patch.style;
+  if (typeof patch.favorite === 'boolean') fields.favorite = patch.favorite ? 1 : 0;
+  if (typeof patch.lyricsStatus === 'string') fields.lyrics_status = patch.lyricsStatus;
+  if (patch.lyricsMeta !== undefined) fields.lyrics_meta_json = patch.lyricsMeta ? JSON.stringify(patch.lyricsMeta) : null;
+  if (patch.lyricsText !== undefined) fields.lyrics_text = patch.lyricsText?.slice(0, 100_000) ?? null;
+  if (typeof patch.lyricsOffset === 'number' && Number.isFinite(patch.lyricsOffset)) fields.lyrics_offset = patch.lyricsOffset;
 
-  privateDb.exec('BEGIN');
-  try {
-    privateDb.prepare(`
-      UPDATE private_tracks SET
-        title = ?, artist = ?, album = ?, style = ?, favorite = ?,
-        lyrics_status = ?, lyrics_meta_json = ?, lyrics_text = ?, lyrics_offset = ?, updated_at = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      nextTitle,
-      nextArtist,
-      nextAlbum,
-      nextStyle,
-      nextFav,
-      nextLyricsStatus,
-      nextLyricsMeta,
-      nextLyricsText,
-      nextOffset,
-      now,
-      trackId,
-      userId,
-    );
+  await store.updatePrivateTrackMeta(userId, trackId, fields, now);
 
-    if (Array.isArray(patch.lyrics)) {
-      if (patch.lyrics.length) {
-        const source = patch.lyricsMeta?.source ?? 'manual';
-        const status = patch.lyricsMeta?.status ?? 'ready';
-        privateDb.prepare(`
-          INSERT INTO private_lyrics(user_id, track_id, source, status, granularity, language, confidence, lines_json, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(user_id, track_id) DO UPDATE SET
-            source = excluded.source, status = excluded.status, granularity = excluded.granularity,
-            language = excluded.language, confidence = excluded.confidence,
-            lines_json = excluded.lines_json, updated_at = excluded.updated_at
-        `).run(
-          userId,
-          trackId,
-          source,
-          status,
-          patch.lyrics.some((l) => l.words?.length) ? 'word' : 'line',
-          patch.lyricsMeta?.language ?? null,
-          patch.lyricsMeta?.confidence ?? null,
-          JSON.stringify(patch.lyrics),
-          now,
-        );
-      } else {
-        privateDb.prepare('DELETE FROM private_lyrics WHERE user_id = ? AND track_id = ?').run(userId, trackId);
-      }
+  if (Array.isArray(patch.lyrics)) {
+    if (patch.lyrics.length) {
+      await store.upsertPrivateLyrics(userId, {
+        trackId,
+        source: patch.lyricsMeta?.source ?? 'manual',
+        status: patch.lyricsMeta?.status ?? 'ready',
+        granularity: patch.lyrics.some((l) => l.words?.length) ? 'word' : 'line',
+        language: patch.lyricsMeta?.language ?? null,
+        confidence: patch.lyricsMeta?.confidence ?? null,
+        linesJson: JSON.stringify(patch.lyrics),
+        updatedAt: now,
+      });
+    } else {
+      await store.deletePrivateLyrics(userId, trackId);
     }
-    privateDb.exec('COMMIT');
-  } catch (error) {
-    privateDb.exec('ROLLBACK');
-    throw error;
   }
 
-  const updated = getUserPrivateTrackRow(userId, trackId)!;
-  const lyricsRow = privateDb.prepare(
-    'SELECT track_id, source, status, granularity, language, confidence, lines_json, updated_at FROM private_lyrics WHERE user_id = ? AND track_id = ?',
-  ).get(userId, trackId) as PrivateLyricsRow | undefined;
-  return rowToTrack(updated, lyricsRow);
+  const updated = (await getUserPrivateTrackRow(userId, trackId))!;
+  const lyricsRow = await store.getPrivateLyrics(userId, trackId);
+  return rowToTrack(updated, lyricsRow ?? undefined);
 }
 
-export function deletePrivateTrack(userId: string, trackId: string): boolean {
-  const row = getUserPrivateTrackRow(userId, trackId);
+export async function deletePrivateTrack(userId: string, trackId: string): Promise<boolean> {
+  const row = await getUserPrivateTrackRow(userId, trackId);
   if (!row) return false;
 
-  privateDb.exec('BEGIN');
-  try {
-    privateDb.prepare('DELETE FROM private_tracks WHERE id = ? AND user_id = ?').run(trackId, userId);
-    privateDb.prepare('DELETE FROM private_lyrics WHERE user_id = ? AND track_id = ?').run(userId, trackId);
-    privateDb.prepare('DELETE FROM liked_tracks WHERE user_id = ? AND track_id = ?').run(userId, trackId);
-    privateDb.prepare(`
-      DELETE FROM playlist_tracks WHERE track_id = ? AND playlist_id IN (SELECT id FROM playlists WHERE owner_id = ?)
-    `).run(trackId, userId);
-    privateDb.exec('COMMIT');
-  } catch (error) {
-    privateDb.exec('ROLLBACK');
-    throw error;
-  }
+  await store.deletePrivateTrackCascade(userId, trackId);
 
   const freed = (row.audio_bytes ?? 0) + (row.artwork_bytes ?? 0);
-  if (freed > 0) releaseQuota(userId, freed);
+  if (freed > 0) await releaseQuota(userId, freed);
 
   if (row.audio_storage_key) {
-    try {
-      const p = safeStoragePath(config.storageDir, ...row.audio_storage_key.split('/'));
-      if (existsSync(p)) unlinkSync(p);
-    } catch { /* ignore */ }
+    try { await mediaDelete(row.audio_storage_key); } catch { /* ignore */ }
   }
   if (row.artwork_storage_key) {
-    try {
-      const p = safeStoragePath(config.storageDir, ...row.artwork_storage_key.split('/'));
-      if (existsSync(p)) unlinkSync(p);
-    } catch { /* ignore */ }
+    try { await mediaDelete(row.artwork_storage_key); } catch { /* ignore */ }
   }
   return true;
 }
 
-export function streamPrivateTrackAudio(
+export async function streamPrivateTrackAudio(
   userId: string,
   trackId: string,
   rangeHeader: string | undefined,
   response: ServerResponse,
-): void {
-  const row = getUserPrivateTrackRow(userId, trackId);
+): Promise<void> {
+  const row = await getUserPrivateTrackRow(userId, trackId);
   if (!row || !row.audio_storage_key) {
     throw new ApiError(404, 'Private audio track not found.', 'not_found');
   }
-  const filePath = safeStoragePath(config.storageDir, ...row.audio_storage_key.split('/'));
-  if (!existsSync(filePath)) {
-    throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
+
+  // Supabase: hand the client a fresh short-lived signed URL. Supabase
+  // Storage honors Range requests, so seeking/scrubbing keeps working and
+  // the URL never outlives this request.
+  const signed = await mediaSignedUrl(row.audio_storage_key, 3600);
+  if (signed) {
+    response.writeHead(302, { Location: signed, 'Cache-Control': 'private, no-store' }).end();
+    return;
   }
 
-  const size = statSync(filePath).size;
+  const local = mediaLocalFile(row.audio_storage_key);
+  if (!local) {
+    throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
+  }
+  const size = local.size;
   const contentType = row.audio_mime || 'audio/mpeg';
 
   if (rangeHeader) {
@@ -375,6 +258,8 @@ export function streamPrivateTrackAudio(
       response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
       return;
     }
+    const ranged = mediaLocalStream(row.audio_storage_key, { start, end });
+    if (!ranged) throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
     response.writeHead(206, {
       'Content-Type': contentType,
       'Content-Length': String(end - start + 1),
@@ -382,52 +267,75 @@ export function streamPrivateTrackAudio(
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'private, no-store',
     });
-    createReadStream(filePath, { start, end }).pipe(response);
+    ranged.stream.pipe(response);
     return;
   }
 
+  const stream = mediaLocalStream(row.audio_storage_key);
+  if (!stream) throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
   response.writeHead(200, {
     'Content-Type': contentType,
     'Content-Length': String(size),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
   });
-  createReadStream(filePath).pipe(response);
+  stream.stream.pipe(response);
 }
 
-export function servePrivateTrackArtwork(userId: string, trackId: string, response: ServerResponse): void {
-  const row = getUserPrivateTrackRow(userId, trackId);
+export async function servePrivateTrackArtwork(userId: string, trackId: string, response: ServerResponse): Promise<void> {
+  const row = await getUserPrivateTrackRow(userId, trackId);
   if (!row || !row.artwork_storage_key) {
     throw new ApiError(404, 'Artwork not found.', 'not_found');
   }
-  const filePath = safeStoragePath(config.storageDir, ...row.artwork_storage_key.split('/'));
-  if (!existsSync(filePath)) {
+  const signed = await mediaSignedUrl(row.artwork_storage_key, 3600);
+  if (signed) {
+    response.writeHead(302, { Location: signed, 'Cache-Control': 'private, max-age=300' }).end();
+    return;
+  }
+  const local = mediaLocalFile(row.artwork_storage_key);
+  if (!local) {
     throw new ApiError(404, 'Artwork file not found.', 'not_found');
   }
-  const size = statSync(filePath).size;
   response.writeHead(200, {
     'Content-Type': row.artwork_mime || 'image/jpeg',
-    'Content-Length': String(size),
+    'Content-Length': String(local.size),
     'Cache-Control': 'private, max-age=3600',
   });
-  createReadStream(filePath).pipe(response);
+  mediaLocalStream(row.artwork_storage_key)!.stream.pipe(response);
 }
 
-export function readPrivateAudioBytes(userId: string, trackId: string): { buffer: Buffer; contentType: string; filename: string; row: PrivateTrackRow } {
-  const row = getUserPrivateTrackRow(userId, trackId);
+export async function readPrivateAudioBytes(userId: string, trackId: string): Promise<{ buffer: Buffer; contentType: string; filename: string; row: TrackRow }> {
+  const row = await getUserPrivateTrackRow(userId, trackId);
   if (!row || !row.audio_storage_key) {
     throw new ApiError(404, 'Private audio track not found.', 'not_found');
   }
-  const filePath = safeStoragePath(config.storageDir, ...row.audio_storage_key.split('/'));
-  if (!existsSync(filePath)) {
+  const obj = await mediaGet(row.audio_storage_key);
+  if (!obj) {
     throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
   }
   return {
-    buffer: readFileSync(filePath),
-    contentType: row.audio_mime || 'audio/mpeg',
+    buffer: obj.buffer,
+    contentType: row.audio_mime || obj.contentType || 'audio/mpeg',
     filename: `${row.title}.${row.format || 'mp3'}`,
     row,
   };
+}
+
+/** Update artwork for an existing track (separate artwork upload endpoint). */
+export async function setPrivateTrackArtwork(
+  userId: string,
+  trackId: string,
+  decoded: { buffer: Buffer; mime: string; extension: string },
+): Promise<void> {
+  const row = await getUserPrivateTrackRow(userId, trackId);
+  if (!row) throw new ApiError(404, 'Track not found.', 'not_found');
+  const key = `private/${userId}/artwork/${trackId}${decoded.extension}`;
+  await mediaPut(key, decoded.buffer, decoded.mime);
+  if (row.artwork_storage_key && row.artwork_storage_key !== key) {
+    try { await mediaDelete(row.artwork_storage_key); } catch { /* ignore */ }
+  }
+  await store.updateArtworkMeta(userId, trackId, key, decoded.mime, decoded.buffer.length, Date.now());
+  await releaseQuota(userId, -(decoded.buffer.length - (row.artwork_bytes ?? 0)));
 }
 
 export function decodeSafeDataImage(
@@ -443,31 +351,24 @@ export function decodeSafeDataImage(
   return { buffer, mime: inspected.contentType, extension: inspected.extension };
 }
 
-function checkAndReserveQuota(userId: string, bytes: number): void {
+async function checkAndReserveQuota(userId: string, bytes: number): Promise<void> {
   const now = Date.now();
-  privateDb.prepare(`
-    INSERT OR IGNORE INTO storage_quotas(user_id, used_bytes, quota_bytes, updated_at)
-    VALUES (?, 0, ?, ?)
-  `).run(userId, config.userQuotaBytes, now);
-
-  const row = privateDb.prepare('SELECT used_bytes, quota_bytes FROM storage_quotas WHERE user_id = ?').get(userId) as
-    | { used_bytes: number; quota_bytes: number }
-    | undefined;
+  await store.ensureQuotaRow(userId, config.userQuotaBytes, now);
+  const row = await store.getQuota(userId);
   const used = row?.used_bytes ?? 0;
   const quota = row?.quota_bytes ?? config.userQuotaBytes;
   if (used + bytes > quota) {
     throw new ApiError(413, 'Your private storage quota has been reached.', 'quota_exceeded');
   }
-  privateDb.prepare('UPDATE storage_quotas SET used_bytes = used_bytes + ?, updated_at = ? WHERE user_id = ?').run(bytes, now, userId);
+  await store.addQuota(userId, bytes, now);
 }
 
-function releaseQuota(userId: string, bytes: number): void {
-  privateDb.prepare(`
-    UPDATE storage_quotas SET used_bytes = MAX(0, used_bytes - ?), updated_at = ? WHERE user_id = ?
-  `).run(bytes, Date.now(), userId);
+async function releaseQuota(userId: string, bytes: number): Promise<void> {
+  if (bytes === 0) return;
+  await store.releaseQuota(userId, bytes, Date.now());
 }
 
-function rowToTrack(row: PrivateTrackRow, lyricsRow?: PrivateLyricsRow): Track {
+function rowToTrack(row: TrackRow, lyricsRow?: TrackLyricsRow): Track {
   let waveform: number[] | undefined;
   if (row.waveform_json) {
     try { waveform = JSON.parse(row.waveform_json) as number[]; } catch { /* ignore */ }
@@ -497,7 +398,7 @@ function rowToTrack(row: PrivateTrackRow, lyricsRow?: PrivateLyricsRow): Track {
     lyricsMeta,
     lyricsOffset: row.lyrics_offset ?? 0,
     style: (row.style as StyleId) || 'cinematic',
-    favorite: row.favorite === 1,
+    favorite: Number(row.favorite) === 1 || row.favorite === true,
     source: 'upload',
     createdAt: row.created_at,
   };

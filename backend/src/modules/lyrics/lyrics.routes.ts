@@ -51,11 +51,11 @@ export async function handleLyricsRoutes(
     if (!isCatalogTrackId(trackId)) {
       const ctx = requireAuth(request, auth);
       response.setHeader('Cache-Control', 'no-store');
-      sendJson(response, 200, getLyricsStatus(trackId, ctx.user.id));
+      sendJson(response, 200, await getLyricsStatus(trackId, ctx.user.id));
       return true;
     }
     response.setHeader('Cache-Control', 'no-store');
-    sendJson(response, 200, getLyricsStatus(trackId, auth?.user.id));
+    sendJson(response, 200, await getLyricsStatus(trackId, auth?.user.id));
     return true;
   }
 
@@ -70,7 +70,7 @@ export async function handleLyricsRoutes(
       lines?: LyricLine[];
     }>(request, 512 * 1024);
     const lines = Array.isArray(body.lines) ? body.lines : [];
-    savePrivateLyrics(ctx.user.id, {
+    await savePrivateLyrics(ctx.user.id, {
       trackId,
       source: body.source ?? 'manual',
       status: body.status ?? 'ready',
@@ -103,8 +103,8 @@ export async function handleLyricsRoutes(
       const payload = await readJsonBody<{ source?: string; model?: string }>(request, 4096);
       const model = payload.model?.trim() || requestedModel;
       if (payload.source === 'upload') {
-        const stored = readPrivateAudioBytes(ctx.user.id, trackId);
-        const job = submitUploadTranscription(trackId, {
+        const stored = await readPrivateAudioBytes(ctx.user.id, trackId);
+        const job = await submitUploadTranscription(trackId, {
           title: stored.row.title,
           artist: stored.row.artist,
           duration: stored.row.duration ?? 0,
@@ -126,7 +126,7 @@ export async function handleLyricsRoutes(
           ? 'This catalog track is not streamable or unavailable for local transcription.'
           : 'This catalog track does not have a supported license for external transcription.');
       }
-      const job = submitCatalogTranscription(trackId, {
+      const job = await submitCatalogTranscription(trackId, {
         title: source.track.title,
         artist: source.track.artist,
         duration: source.track.duration ?? 0,
@@ -147,7 +147,7 @@ export async function handleLyricsRoutes(
     }
     const audio = await readBody(request, maxAllowedTranscriptionBytes(mode));
     const duration = Number(request.headers['x-track-duration']);
-    const job = submitUploadTranscription(trackId, {
+    const job = await submitUploadTranscription(trackId, {
       title: decodeHeader(request.headers['x-track-title']),
       artist: decodeHeader(request.headers['x-track-artist']),
       duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
