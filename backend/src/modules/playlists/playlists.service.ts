@@ -160,10 +160,12 @@ async function requireOwnedPlaylist(userId: string, playlistId: string, expected
 
 async function filterAllowedTrackIds(userId: string, trackIds: string[]): Promise<string[]> {
   const unique = [...new Set(trackIds.filter((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 300))];
-  const providerPrefixed = unique.filter((id) => /^(openverse|archive|audius|jamendo):/.test(id));
-  const rest = unique.filter((id) => !/^(openverse|archive|audius|jamendo):/.test(id));
-  const allowed: string[] = [...providerPrefixed];
-  for (const id of rest) {
+  const allowed: string[] = [];
+  for (const id of unique) {
+    if (/^(openverse|archive|audius|jamendo):/.test(id)) {
+      allowed.push(id);
+      continue;
+    }
     if (await store.privateTrackExistsForUser(userId, id)) allowed.push(id);
   }
   return allowed;

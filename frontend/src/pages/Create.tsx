@@ -63,6 +63,7 @@ export default function Create() {
   const [style, setStyle] = useState<StyleId>('cinematic');
   const [playlistId, setPlaylistId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const updatePending = (updater: (prev: PendingFile[]) => PendingFile[]) => {
     setPending((prev) => {
@@ -157,6 +158,7 @@ export default function Create() {
     const ready = pendingRef.current.filter((p) => p.status !== 'error');
     if (!ready.length) return;
     setBusy(true);
+    setSaveError('');
     try {
       const parsed = parseLrc(lrc);
       const entries = pendingRef.current.filter((p) => p.status !== 'error');
@@ -209,6 +211,8 @@ export default function Create() {
       } else {
         nav('/library');
       }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Upload did not reach your account library.');
     } finally {
       setBusy(false);
     }
@@ -220,7 +224,7 @@ export default function Create() {
     <div className="page create">
       <h1 className="page-title">Upload</h1>
       <p className="page-sub">
-        Add audio from your device. Songwrap reads available tags and stores your music in this browser.
+        Add audio from your device. Songwrap reads available tags and saves the song to your account library.
       </p>
 
       <div className="create-grid">
@@ -357,6 +361,7 @@ export default function Create() {
               <Save size={14} /> Save to library
             </button>
           </div>
+          {saveError && <p className="up-status error" role="alert">{saveError}</p>}
         </div>
 
         <aside className="create-side">

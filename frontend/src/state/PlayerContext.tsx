@@ -903,9 +903,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       { id, name, trackIds, description, createdAt },
     ]);
-    void createPlaylistApi({ id, name, trackIds, description, createdAt }).catch(() => { /* optimistic */ });
+    const epoch = syncEpoch.current;
+    void createPlaylistApi({ id, name, trackIds, description, createdAt }).then(({ playlist }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPlaylists((prev) => prev.map((item) => (item.id === id ? playlist : item)));
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
     return id;
-  }, []);
+  }, [refreshServerState]);
 
   const addToPlaylist = useCallback((playlistId: string, trackIds: string[]) => {
     setPlaylists((prev) =>
@@ -915,8 +919,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           : p,
       ),
     );
-    void addPlaylistTracksApi(playlistId, trackIds).catch(() => { /* optimistic */ });
-  }, []);
+    const expectedUpdatedAt = store.playlists.get().find((playlist) => playlist.id === playlistId)?.updatedAt;
+    const epoch = syncEpoch.current;
+    void addPlaylistTracksApi(playlistId, trackIds, expectedUpdatedAt).then(({ playlist }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPlaylists((prev) => prev.map((item) => (item.id === playlist.id ? playlist : item)));
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [refreshServerState]);
 
   const updatePlaylist = useCallback((
     playlistId: string,
@@ -925,8 +934,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setPlaylists((prev) => prev.map((playlist) => (
       playlist.id === playlistId ? { ...playlist, ...patch } : playlist
     )));
-    void updatePlaylistApi(playlistId, patch).catch(() => { /* optimistic */ });
-  }, []);
+    const expectedUpdatedAt = store.playlists.get().find((playlist) => playlist.id === playlistId)?.updatedAt;
+    const epoch = syncEpoch.current;
+    void updatePlaylistApi(playlistId, { ...patch, expectedUpdatedAt }).then(({ playlist }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPlaylists((prev) => prev.map((item) => (item.id === playlist.id ? playlist : item)));
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [refreshServerState]);
 
   const removePlaylistTracks = useCallback((playlistId: string, trackIds: string[]) => {
     const removed = new Set(trackIds);
@@ -935,21 +949,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ? { ...playlist, trackIds: playlist.trackIds.filter((id) => !removed.has(id)) }
         : playlist
     )));
-    void removePlaylistTracksApi(playlistId, trackIds).catch(() => { /* optimistic */ });
-  }, []);
+    const expectedUpdatedAt = store.playlists.get().find((playlist) => playlist.id === playlistId)?.updatedAt;
+    const epoch = syncEpoch.current;
+    void removePlaylistTracksApi(playlistId, trackIds, expectedUpdatedAt).then(({ playlist }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPlaylists((prev) => prev.map((item) => (item.id === playlist.id ? playlist : item)));
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [refreshServerState]);
 
   const reorderPlaylistTrack = useCallback((playlistId: string, from: number, to: number) => {
-    setPlaylists((prev) => prev.map((playlist) => {
-      if (playlist.id !== playlistId || from < 0 || from >= playlist.trackIds.length || to < 0 || to >= playlist.trackIds.length) {
-        return playlist;
-      }
-      const trackIds = [...playlist.trackIds];
-      const [moved] = trackIds.splice(from, 1);
-      trackIds.splice(to, 0, moved);
-      return { ...playlist, trackIds };
-    }));
-    void reorderPlaylistTracksApi(playlistId, from, to).catch(() => { /* optimistic */ });
-  }, []);
+    const current = store.playlists.get().find((playlist) => playlist.id === playlistId);
+    if (!current || from < 0 || from >= current.trackIds.length || to < 0 || to >= current.trackIds.length) return;
+    const ordered = [...current.trackIds];
+    const [moved] = ordered.splice(from, 1);
+    ordered.splice(to, 0, moved);
+    setPlaylists((prev) => prev.map((playlist) => (
+      playlist.id === playlistId ? { ...playlist, trackIds: ordered } : playlist
+    )));
+    const epoch = syncEpoch.current;
+    void reorderPlaylistTracksApi(playlistId, ordered, current.updatedAt).then(({ playlist }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPlaylists((prev) => prev.map((item) => (item.id === playlist.id ? playlist : item)));
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [refreshServerState]);
 
   const togglePlaylistFavorite = useCallback((playlistId: string) => {
     let nextFav = false;
@@ -958,13 +980,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       nextFav = !playlist.favorite;
       return { ...playlist, favorite: nextFav };
     }));
-    void updatePlaylistApi(playlistId, { favorite: nextFav }).catch(() => { /* optimistic */ });
-  }, []);
+    const expectedUpdatedAt = store.playlists.get().find((playlist) => playlist.id === playlistId)?.updatedAt;
+    const epoch = syncEpoch.current;
+    void updatePlaylistApi(playlistId, { favorite: nextFav, expectedUpdatedAt }).then(({ playlist }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPlaylists((prev) => prev.map((item) => (item.id === playlist.id ? playlist : item)));
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [refreshServerState]);
 
   const deletePlaylist = useCallback((id: string) => {
     setPlaylists((prev) => prev.filter((p) => p.id !== id));
-    void deletePlaylistApi(id).catch(() => { /* optimistic */ });
-  }, []);
+    const epoch = syncEpoch.current;
+    void deletePlaylistApi(id).catch(() => {
+      if (epoch !== syncEpoch.current) return;
+      void refreshServerState().catch(() => { /* keep last confirmed state */ });
+    });
+  }, [refreshServerState]);
 
   const savePreset = useCallback(
     (name: string) => {
@@ -986,9 +1017,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ...prev.filter((p) => p.name.toLowerCase() !== n.toLowerCase()),
         preset,
       ]);
-      void savePresetApi(preset).catch(() => { /* optimistic */ });
+      const epoch = syncEpoch.current;
+      void savePresetApi(preset).then(({ presets: saved }) => {
+        if (epoch !== syncEpoch.current) return;
+        setPresets(saved);
+      }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
     },
-    [settings],
+    [refreshServerState, settings],
   );
 
   const applyPreset = useCallback(
@@ -1010,8 +1045,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const deletePreset = useCallback((id: string) => {
     setPresets((prev) => prev.filter((p) => p.id !== id));
-    void deletePresetApi(id).catch(() => { /* optimistic */ });
-  }, []);
+    const epoch = syncEpoch.current;
+    void deletePresetApi(id).then(({ presets: saved }) => {
+      if (epoch !== syncEpoch.current) return;
+      setPresets(saved);
+    }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
+  }, [refreshServerState]);
 
   const getTrack = useCallback(
     (id: string) => tracks.find((t) => t.id === id) ?? catalogTracks.find((t) => t.id === id),
