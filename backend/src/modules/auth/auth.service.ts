@@ -199,7 +199,10 @@ export function buildSessionCookie(sessionToken: string, maxAgeSeconds: number):
     `${config.sessionCookieName}=${encodeURIComponent(sessionToken)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    // Cross-site frontend (e.g. Vercel) → API (Render) needs SameSite=None
+    // or the browser drops the session cookie on every request, forcing
+    // re-login after each refresh. SameSite=None requires Secure.
+    config.isProd ? 'SameSite=None' : 'SameSite=Lax',
     `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
   ];
   if (config.isProd) parts.push('Secure');
