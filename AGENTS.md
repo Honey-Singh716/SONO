@@ -46,3 +46,11 @@ Immersive music listening app: React + TypeScript + Vite. Audio-reactive canvas 
 - `backend/src/database/userStore.ts` — async user-data store; SQLite (`privateDb`) fallback vs Supabase Postgres. Service-role bypasses RLS → every query filters by server-verified `user_id`.
 - `backend/src/database/mediaStore.ts` — audio/artwork objects → Supabase Storage buckets (`sono-audio`/`sono-artwork`) or local `storageDir`. `/api/v1/uploads/:id/audio|artwork` 302-redirects to fresh signed URLs in Supabase mode.
 - `supabase/migrations/0001_sono_init.sql` — schema + RLS (default-deny). Auth (phone+PIN, sessions) and transient lyrics jobs stay in SQLite.
+
+## Admin user reset
+- `backend/scripts/reset-users.ts` — one-time wipe of ALL user accounts + user data (SQLite private DB + Supabase Postgres cascade + verified Supabase Storage objects). Preserves catalog, schema, config, `security_audit_log`.
+- Render Shell runbook (from repo root on the backend service):
+  1. `cd backend`
+  2. Dry run: `node --experimental-strip-types --env-file-if-exists=../.env scripts/reset-users.ts`
+  3. Execute: same command + ` --confirm` (add `--db-only` or `--sb-only` to scope)
+- Never run automatically at deploy; no HTTP endpoint exists for this.

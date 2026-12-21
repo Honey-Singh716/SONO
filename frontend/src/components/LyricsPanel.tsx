@@ -10,12 +10,19 @@ import { safeExternalHref } from '../services/apiClient';
 import {
   getLyricsStatus,
   getTranscriptionCapabilities,
+  LyricsApiError,
   submitCatalogTranscription,
   submitUploadTranscription,
   type ServerLyrics,
   type TranscriptionCapabilities,
 } from '../lib/lyricsApi';
-import { isLyricsLookupActive, lyricsTrackPatch, requestTrackLyrics, validateTimedLyrics } from '../lyric/service';
+import {
+  getLyricsLookupError,
+  isLyricsLookupActive,
+  lyricsTrackPatch,
+  requestTrackLyrics,
+  validateTimedLyrics,
+} from '../lyric/service';
 import { LiveEqualizer } from './MotionEffects';
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -145,9 +152,9 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
         } else if (currentLyricsStatus === 'searching' && !currentHasLyrics && !isLyricsLookupActive(currentTrackId)) {
           updateTrack(currentTrackId, { lyricsStatus: 'unavailable' });
         }
-      } catch {
+      } catch (error) {
         if (!controller.signal.aborted) {
-          setRetryError('Unable to reach the music server right now.');
+          setRetryError(describeStatusError(error));
         }
       }
     };
@@ -176,7 +183,8 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
     : (caps.defaultModel && caps.defaultModel !== 'medium' ? caps.defaultModel : 'small');
   const catalogEligible = current.source === 'library'
     && (isLocalMode ? caps.allowAllCatalogTracks : current.lyricsTranscriptionEligible === true);
-  const canTranscribe = current.source === 'upload' || catalogEligible;
+  const transcriptionCandidate = current.source === 'upload' || catalogEligible;
+  const canTranscribe = caps.enabled && transcriptionCandidate;
 
   const applyPaste = () => {
     const parsed = parseLrc(paste);
@@ -245,7 +253,9 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
       if (result) {
         updateTrack(track.id, lyricsTrackPatch(result));
       } else {
-        updateTrack(track.id, { lyricsStatus: 'unavailable' });
+        const lookupError = getLyricsLookupError(track);
+        updateTrack(track.id, { lyricsStatus: lookupError ? 'failed' : 'unavailable' });
+        if (lookupError) setRetryError(lookupError);
       }
     } catch (error) {
       if (searchTokenRef.current === token) {
@@ -417,6 +427,13 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
 
             {!transcribing && (
               <div className="lp-actions-stack">
+                {!caps.enabled && transcriptionCandidate && (
+                  <p className="lp-note dim">
+                    Auto-sync isn't configured on this server. It needs a transcription
+                    provider (local Whisper or a Groq API key) enabled by the administrator.
+                  </p>
+                )}
+
                 {canTranscribe && (
                   isLocalMode ? (
                     <div className="lp-gen-box">
@@ -546,6 +563,20 @@ function trackLyricsStatus(lyrics: ServerLyrics): NonNullable<Track['lyricsStatu
     : lyrics.source === 'lrc'
       ? 'lrc'
       : lyrics.source === 'embedded' ? 'embedded' : 'provider';
+}
+
+function describeStatusError(error: unknown): string {
+  if (error instanceof LyricsApiError) {
+    if (error.status === 401) return 'You need to sign in again to load saved lyrics.';
+    if (error.status === 404) return 'Lyrics are not available for this track yet.';
+    if (error.status === 429) return 'Too many requests — wait a moment and retry.';
+    if (error.status >= 500) return 'The music server is unavailable right now. Try again in a moment.';
+    return error.message;
+  }
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    return 'The request timed out. Check your connection and retry.';
+  }
+  return 'Unable to reach the music server right now.';
 }
 
 function fmt(sec: number): string {

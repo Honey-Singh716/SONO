@@ -259,6 +259,9 @@ export class CatalogService {
   }): Promise<string | null> {
     const provider = this.providers.jamendo;
     if (!(provider instanceof JamendoProvider)) return null;
+    if (!provider.configured) {
+      throw new ProviderError('Jamendo is not configured on this server.', 'jamendo', 503);
+    }
     return provider.lookupLyrics({
       ...input,
       providerTrackId: input.provider === 'jamendo' ? input.providerTrackId : undefined,

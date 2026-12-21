@@ -37,6 +37,21 @@ const PERSISTENT_CACHE_PREFIX = 'lyrics-cache:';
 const INFINITY_MARKER = '__songwrapPositiveInfinity__';
 const lyricsInFlight = new Map<string, Promise<LyricsResult | null>>();
 const lyricsCache = new Map<string, LyricsResult>();
+const lookupErrors = new Map<string, string>();
+
+/** Why the last online lyrics search failed, keyed by lyricsIdentity(track). */
+export function getLyricsLookupError(track: Track): string | null {
+  return lookupErrors.get(lyricsIdentity(track)) ?? null;
+}
+
+export class LyricsLookupError extends Error {
+  readonly kind: 'timeout' | 'unavailable' | 'unauthorized' | 'unknown';
+  constructor(message: string, kind: LyricsLookupError['kind'] = 'unknown') {
+    super(message);
+    this.name = 'LyricsLookupError';
+    this.kind = kind;
+  }
+}
 
 export function isLyricsLookupActive(trackId: string): boolean {
   for (const key of lyricsInFlight.keys()) {
@@ -134,10 +149,17 @@ export function requestTrackLyrics(track: Track): Promise<LyricsResult | null> {
     });
   })().catch((error: unknown) => {
     console.warn('Lyrics lookup failed:', error);
+    lookupErrors.set(
+      key,
+      error instanceof LyricsLookupError
+        ? error.message
+        : 'The online lyrics search failed. Try again.',
+    );
     return null;
   }).then(async (result) => {
     if (result) {
       lyricsCache.set(memKey, result);
+      lookupErrors.delete(key);
       await savePersistentLyrics(key, result);
     }
     return result;
@@ -296,23 +318,6 @@ export interface ProviderHit {
   status?: 'ready' | 'estimated' | 'unverified';
 }
 
-async function getJson(url: string, timeoutMs = PROVIDER_TIMEOUT): Promise<unknown | null> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: ctrl.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function fetchLyricsFromServer(
   artist: string,
   title: string,
@@ -334,9 +339,32 @@ async function fetchLyricsFromServer(
   if (language?.trim()) params.set('language', language.trim());
   if (provider) params.set('provider', provider);
   if (providerTrackId) params.set('providerTrackId', providerTrackId);
-  const response = await getJson(apiUrl(`/api/v1/lyrics/lookup?${params}`), PROVIDER_LOOKUP_TIMEOUT);
-  if (typeof response !== 'object' || response === null) return null;
-  const hit = (response as { hit?: unknown }).hit;
+
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(`/api/v1/lyrics/lookup?${params}`), {
+      headers: { Accept: 'application/json' },
+      credentials: 'include',
+      signal: AbortSignal.timeout(PROVIDER_LOOKUP_TIMEOUT),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new LyricsLookupError('The lyrics search timed out. Check your connection and retry.', 'timeout');
+    }
+    throw new LyricsLookupError('Unable to reach the music server right now.', 'unavailable');
+  }
+  if (response.status === 401) {
+    throw new LyricsLookupError('You need to sign in again to search lyrics.', 'unauthorized');
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as { error?: string };
+    throw new LyricsLookupError(
+      payload.error || 'The lyrics providers are unavailable right now.',
+      response.status >= 500 ? 'unavailable' : 'unknown',
+    );
+  }
+  const data = await response.json().catch(() => null) as { hit?: unknown } | null;
+  const hit = data?.hit;
   if (typeof hit !== 'object' || hit === null) return null;
   const item = hit as Partial<ProviderHit>;
   const result: ProviderHit = {};

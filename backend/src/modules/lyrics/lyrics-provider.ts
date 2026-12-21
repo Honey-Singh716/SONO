@@ -1,5 +1,5 @@
 import { cacheGet, cacheSet } from '../../database/universalDb.ts';
-import { cleanSongMetadata, normalizeSongToken } from '../../../../shared/utils/songIdentity.ts';
+import { cleanSongMetadata, normalizeSongToken, songCreditMatchKeys, songTitleMatchKeys } from '../../../../shared/utils/songIdentity.ts';
 import type { LyricLine } from '../../../../shared/types/index.ts';
 import { ProviderError } from '../music-providers/common.ts';
 import { findUniversalSongLyrics, saveUniversalSongLyrics, type UniversalSongLyricsMatch } from './universal-lyrics.ts';
@@ -89,11 +89,16 @@ export function lookupAuthorizedLyrics(
     const cached = cacheGet<{ hit: LyricsProviderHit | null }>(key);
     if (cached) return cached.hit;
 
+    // Track each provider's outcome so a total provider outage surfaces as an
+    // error instead of a misleading "no lyrics found".
+    const outcomes: Array<'hit' | 'miss' | 'error' | 'skipped'> = [];
     const findJamendo = async (): Promise<LyricsProviderHit | null> => {
       try {
         const lyrics = await jamendoLookup(normalizedInput);
+        outcomes.push(lyrics?.trim() ? 'hit' : 'miss');
         return lyrics?.trim() ? lyricsTextToHit(lyrics) : null;
-      } catch {
+      } catch (error) {
+        outcomes.push('error');
         console.warn('[lyrics] Jamendo lookup failed.');
         return null;
       }
@@ -107,7 +112,9 @@ export function lookupAuthorizedLyrics(
     if (!resolved && normalizedInput.title) {
       try {
         resolved = await lookupLrcLib(normalizedInput);
-      } catch {
+        outcomes.push(resolved ? 'hit' : 'miss');
+      } catch (error) {
+        outcomes.push('error');
         console.warn('[lyrics] LRCLIB lookup failed.');
       }
     }
@@ -119,10 +126,17 @@ export function lookupAuthorizedLyrics(
     if (resolved) {
       persistHitToUniversal(normalizedInput, trackId, resolved);
       cacheSet(key, { hit: resolved }, CACHE_HIT_MS);
-    } else {
-      cacheSet(key, { hit: null }, CACHE_MISS_MS);
+      return resolved;
     }
-    return resolved;
+
+    // Every provider that actually ran failed → report unavailability instead
+    // of caching a miss. A clean "no match" still caches briefly.
+    const attempted = outcomes.filter((o) => o === 'hit' || o === 'miss' || o === 'error');
+    if (attempted.length > 0 && attempted.every((o) => o === 'error')) {
+      throw new ProviderError('Lyrics providers are unreachable right now. Try again later.', 'lyrics', 503);
+    }
+    cacheSet(key, { hit: null }, CACHE_MISS_MS);
+    return null;
   })().finally(() => {
     if (inFlightLookups.get(key) === lookup) inFlightLookups.delete(key);
   });
@@ -323,19 +337,38 @@ function isExactLyricsMatch(candidate: LrcLibResponse, expected: LyricsLookupInp
   const expTitle = normalizeName(expected.title);
   const candTitle = normalizeName(candidate.trackName);
 
+  // Artist: exact, containment, or featured-artist-stripped equality
+  // ("Drake feat. Wizkid" matches "Drake").
+  const artistKeysMatch = expArtist
+    && songCreditMatchKeys(expected.artist).some((key) =>
+      songCreditMatchKeys(candidate.artistName).includes(key));
   const artistOk = !expArtist
     ? true
-    : candArtist === expArtist || candArtist.includes(expArtist) || expArtist.includes(candArtist);
+    : candArtist === expArtist
+      || candArtist.includes(expArtist)
+      || expArtist.includes(candArtist)
+      || !!artistKeysMatch;
   if (!artistOk) return false;
 
+  // Title: exact normalized equality, an edit-distance typo fix, or equality
+  // on a version-stripped match key ("One Dance Radio Edit" == "One Dance").
+  // Variant matches skip the strict duration gate because radio edits and
+  // album versions legitimately differ in length while sharing lyrics.
+  let titleVariantOnly = false;
   if (candTitle !== expTitle) {
-    // Allow minor filename spelling typos (edit distance <= 2) when artist and duration both match closely.
-    if (!expArtist || candArtist !== expArtist || expected.duration <= 0 || candidate.duration <= 0) {
-      return false;
+    const variantMatch = songTitleMatchKeys(expected.title)
+      .some((key) => songTitleMatchKeys(candidate.trackName).includes(key));
+    if (variantMatch) {
+      titleVariantOnly = true;
+    } else {
+      // Allow minor filename spelling typos (edit distance <= 2) when artist and duration both match closely.
+      if (!expArtist || candArtist !== expArtist || expected.duration <= 0 || candidate.duration <= 0) {
+        return false;
+      }
+      const maxLen = Math.max(candTitle.length, expTitle.length);
+      if (maxLen < 6 || Math.abs(candTitle.length - expTitle.length) > 2) return false;
+      if (editDistance(candTitle, expTitle) > 2) return false;
     }
-    const maxLen = Math.max(candTitle.length, expTitle.length);
-    if (maxLen < 6 || Math.abs(candTitle.length - expTitle.length) > 2) return false;
-    if (editDistance(candTitle, expTitle) > 2) return false;
   }
 
   if (
@@ -343,6 +376,7 @@ function isExactLyricsMatch(candidate: LrcLibResponse, expected: LyricsLookupInp
     && candidate.language
     && normalizeLanguage(expected.language) !== normalizeLanguage(candidate.language)
   ) return false;
+  if (titleVariantOnly) return true;
   if (expected.duration <= 0 || candidate.duration <= 0) return true;
   return Math.abs(candidate.duration - expected.duration) <= Math.max(4, expected.duration * 0.02);
 }

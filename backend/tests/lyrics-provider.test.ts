@@ -209,3 +209,122 @@ test('noisy filename with insertion typo matches LRCLIB exact artist and duratio
     globalThis.fetch = originalFetch;
   }
 });
+
+test('radio edit with featured artists matches the canonical LRCLIB recording', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/get?')) return new Response(null, { status: 404 });
+    if (url.includes('/search?')) {
+      return Response.json([providerResponse({
+        artistName: 'Drake Feat. WizKid (4) & Kyla',
+        trackName: 'One Dance (Radio Edit)',
+        duration: 176,
+        syncedLyrics: '[00:03.00]One dance',
+      })]);
+    }
+    return Response.json([]);
+  };
+  try {
+    const result = await lookupAuthorizedLyrics({
+      artist: 'Drake feat. Wizkid Kyla',
+      title: 'One Dance Radio Edit',
+      duration: 176,
+    }, async () => null);
+    assert.equal(result?.syncedLrc, '[00:03.00]One dance');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('version-stripped title variant matches across different durations', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/get?')) return new Response(null, { status: 404 });
+    if (url.includes('/search?')) {
+      return Response.json([providerResponse({
+        artistName: 'Drake',
+        trackName: 'One Dance (Radio Edit)',
+        duration: 176,
+        syncedLyrics: '[00:03.00]One dance',
+      })]);
+    }
+    return Response.json([]);
+  };
+  try {
+    // Album-length duration guess vs the shorter radio edit — same lyrics.
+    const result = await lookupAuthorizedLyrics({
+      artist: 'Drake',
+      title: 'One Dance',
+      duration: 250,
+    }, async () => null);
+    assert.equal(result?.syncedLrc, '[00:03.00]One dance');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('an unrelated song with a different title is still rejected', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/get?')) return new Response(null, { status: 404 });
+    if (url.includes('/search?')) {
+      return Response.json([providerResponse({
+        artistName: 'Drake',
+        trackName: 'Hotline Bling',
+        duration: 208,
+        syncedLyrics: '[00:03.00]You used to call me on my cell phone',
+      })]);
+    }
+    return Response.json([]);
+  };
+  try {
+    const result = await lookupAuthorizedLyrics({
+      artist: 'Drake',
+      title: 'One Dance Radio Edit',
+      duration: 208,
+    }, async () => null);
+    assert.equal(result, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('total provider outage throws instead of reporting no lyrics', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('network down'); };
+  try {
+    await assert.rejects(
+      lookupAuthorizedLyrics({
+        artist: 'Example Artist',
+        title: 'Provider Outage Song',
+        duration: 100,
+      }, async () => { throw new Error('jamendo down'); }),
+      (error: unknown) => error instanceof Error && error.name === 'ProviderError',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('one clean miss plus one provider error still resolves as no-match', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/get?')) return new Response(null, { status: 404 });
+    if (url.includes('/search?')) return Response.json([]);
+    return Response.json([]);
+  };
+  try {
+    const result = await lookupAuthorizedLyrics({
+      artist: 'Example Artist',
+      title: 'Genuinely Missing Song',
+      duration: 100,
+    }, async () => { throw new Error('jamendo down'); });
+    assert.equal(result, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -3,6 +3,16 @@ import { apiUrl, getCsrfToken } from '../services/apiClient.ts';
 
 export type { LyricsJobStatus, ServerJobStatus, ServerLyrics };
 
+/** HTTP-aware error so callers can distinguish 401/404/5xx/network failures. */
+export class LyricsApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'LyricsApiError';
+    this.status = status;
+  }
+}
+
 export interface TranscriptionCapabilities {
   enabled: boolean;
   mode: 'local' | 'groq' | 'none';
@@ -52,7 +62,7 @@ export async function submitUploadTranscription(
       credentials: 'include',
     });
     const payload = await readResponse<{ id: string; error?: string }>(response);
-    if (!response.ok) throw new Error(payload.error || `Transcription request failed (${response.status})`);
+    if (!response.ok) throw new LyricsApiError(payload.error || `Transcription request failed (${response.status})`, response.status);
     return payload.id;
   }
 
@@ -72,7 +82,7 @@ export async function submitUploadTranscription(
     credentials: 'include',
   });
   const payload = await readResponse<{ id: string; error?: string }>(response);
-  if (!response.ok) throw new Error(payload.error || `Transcription request failed (${response.status})`);
+  if (!response.ok) throw new LyricsApiError(payload.error || `Transcription request failed (${response.status})`, response.status);
   return payload.id;
 }
 
@@ -93,7 +103,7 @@ export async function submitCatalogTranscription(
     credentials: 'include',
   });
   const payload = await readResponse<{ id: string; error?: string }>(response);
-  if (!response.ok) throw new Error(payload.error || `Transcription request failed (${response.status})`);
+  if (!response.ok) throw new LyricsApiError(payload.error || `Transcription request failed (${response.status})`, response.status);
   return payload.id;
 }
 
@@ -104,7 +114,7 @@ export async function getLyricsStatus(trackId: string, signal?: AbortSignal): Pr
     signal,
   });
   const payload = await readResponse<LyricsJobStatus & { error?: string }>(response);
-  if (!response.ok) throw new Error(payload.error || `Lyrics status request failed (${response.status})`);
+  if (!response.ok) throw new LyricsApiError(payload.error || `Lyrics status request failed (${response.status})`, response.status);
   return payload;
 }
 

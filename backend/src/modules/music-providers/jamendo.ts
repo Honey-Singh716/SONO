@@ -1,4 +1,5 @@
 import type { CatalogTrack, ProviderAlbum, ProviderArtist } from '../../../../shared/types/index.ts';
+import { normalizeSongToken, songCreditMatchKeys, songTitleMatchKeys } from '../../../../shared/utils/songIdentity.ts';
 import type { CatalogProvider } from '../catalog/catalog.types.ts';
 import { asNumber, asString, asStringList, fetchJsonWithStatus, isPermissiveLicense, ProviderError, safeHttpOrHttpsUrl, safeHttpsUrl } from './common.ts';
 
@@ -108,17 +109,22 @@ export class JamendoProvider implements CatalogProvider {
           offset: '0',
         })
         : [];
-    const expectedTitle = normalizeName(input.title);
-    const expectedArtist = normalizeName(input.artist);
-    const match = candidates.find((candidate) =>
-      candidate.lyrics?.trim()
-      && normalizeName(candidate.title) === expectedTitle
-      && normalizeName(candidate.artist) === expectedArtist
-      && (
-        !!input.providerTrackId
-        || (candidate.duration != null && Math.abs(candidate.duration - input.duration) <= 3)
-      ),
-    );
+    const expectedTitle = normalizeSongToken(input.title);
+    const expectedTitleKeys = new Set(songTitleMatchKeys(input.title));
+    const expectedArtistKeys = new Set(songCreditMatchKeys(input.artist));
+    const match = candidates.find((candidate) => {
+      if (!candidate.lyrics?.trim()) return false;
+      const candidateTitleKeys = songTitleMatchKeys(candidate.title);
+      if (!candidateTitleKeys.some((key) => expectedTitleKeys.has(key))) return false;
+      if (!songCreditMatchKeys(candidate.artist).some((key) => expectedArtistKeys.has(key))) return false;
+      if (input.providerTrackId) return true;
+      if (candidate.duration == null) return false;
+      // Exact title matches keep the tight 3s gate; version-stripped matches
+      // (radio edit vs album version) allow a wider duration difference.
+      const exactTitle = normalizeSongToken(candidate.title) === expectedTitle;
+      const tolerance = exactTitle ? 3 : Math.max(10, input.duration * 0.25);
+      return Math.abs(candidate.duration - input.duration) <= tolerance;
+    });
     return match?.lyrics?.trim() || null;
   }
 
@@ -381,8 +387,4 @@ export class JamendoProvider implements CatalogProvider {
 
 function redactClientId(message: string | null, clientId: string): string | null {
   return message && clientId ? message.split(clientId).join('[redacted]') : message;
-}
-
-function normalizeName(value: string): string {
-  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
