@@ -36,11 +36,59 @@ export async function readBody(request: IncomingMessage, limit: number): Promise
   return Buffer.concat(chunks, total);
 }
 
-export async function readJsonBody<T>(request: IncomingMessage, limit = 64 * 1024): Promise<T> {
-  const buffer = await readBody(request, limit);
-  if (!buffer.length) return {} as T;
+const MAX_JSON_NESTING_DEPTH = 32;
+const UNSAFE_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assertJsonNestingDepth(raw: string, maxDepth = MAX_JSON_NESTING_DEPTH): void {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      depth += 1;
+      if (depth > maxDepth) {
+        throw new ApiError(400, 'JSON payload exceeds maximum nesting depth.', 'invalid_json');
+      }
+    } else if (ch === '}' || ch === ']') {
+      depth -= 1;
+      if (depth < 0) {
+        throw new ApiError(400, 'Request body contains invalid JSON.', 'invalid_json');
+      }
+    }
+  }
+}
+
+export function parseSafeJsonObject<T>(
+  raw: string,
+  limit = 64 * 1024,
+  maxDepth = MAX_JSON_NESTING_DEPTH,
+): T {
+  if (Buffer.byteLength(raw, 'utf8') > limit) {
+    throw new ApiError(413, `Request payload exceeds the ${limit}-byte server limit.`, 'payload_too_large');
+  }
+  assertJsonNestingDepth(raw, maxDepth);
   try {
-    const parsed: unknown = JSON.parse(buffer.toString('utf8'));
+    const parsed: unknown = JSON.parse(raw, (key, value) => {
+      if (UNSAFE_JSON_KEYS.has(key)) {
+        throw new ApiError(400, 'JSON contains disallowed property names.', 'invalid_json');
+      }
+      return value;
+    });
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new ApiError(400, 'Request body must be a JSON object.', 'invalid_json');
     }
@@ -49,6 +97,12 @@ export async function readJsonBody<T>(request: IncomingMessage, limit = 64 * 102
     if (error instanceof ApiError) throw error;
     throw new ApiError(400, 'Request body contains invalid JSON.', 'invalid_json');
   }
+}
+
+export async function readJsonBody<T>(request: IncomingMessage, limit = 64 * 1024): Promise<T> {
+  const buffer = await readBody(request, limit);
+  if (!buffer.length) return {} as T;
+  return parseSafeJsonObject<T>(buffer.toString('utf8'), limit);
 }
 
 export function parsePageValue(value: string | null, fallback: number): number {

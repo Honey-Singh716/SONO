@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { requireAuth, type AuthContext } from '../../middleware/auth.ts';
-import { decodeHeader, readBody, readJsonBody, sendJson } from '../../utils/http.ts';
+import { ApiError, decodeHeader, readBody, readJsonBody, sendJson } from '../../utils/http.ts';
 import type { CatalogService } from '../catalog/catalog.service.ts';
 import { readPrivateAudioBytes } from '../uploads/uploads.service.ts';
 import { lookupAuthorizedLyrics, type LyricsLookupInput } from './lyrics-provider.ts';
@@ -17,7 +17,53 @@ import {
   submitUploadTranscription,
 } from './lyrics.service.ts';
 import { cleanSongMetadata } from '../../../../shared/utils/songIdentity.ts';
-import type { LyricLine } from '../../../../shared/types/index.ts';
+import type { LyricLine, LyricWord } from '../../../../shared/types/index.ts';
+
+function sanitizeLyricLinesInput(raw: unknown): LyricLine[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    throw new ApiError(400, 'Lyrics lines must be an array.', 'invalid_lyrics');
+  }
+  if (raw.length > 2000) {
+    throw new ApiError(400, 'Lyrics payload exceeds the 2000-line limit.', 'invalid_lyrics');
+  }
+  const out: LyricLine[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new ApiError(400, 'Each lyric line must be an object.', 'invalid_lyrics');
+    }
+    const candidate = item as Record<string, unknown>;
+    const start = Number(candidate.start);
+    const end = Number(candidate.end);
+    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(end) || end < start || end > 86_400) {
+      throw new ApiError(400, 'Lyric line timestamps must be valid non-negative numbers.', 'invalid_lyrics');
+    }
+    if (typeof candidate.text !== 'string') {
+      throw new ApiError(400, 'Lyric line text must be a string.', 'invalid_lyrics');
+    }
+    const text = candidate.text.slice(0, 1000);
+    let words: LyricWord[] | undefined;
+    if (candidate.words !== undefined) {
+      if (!Array.isArray(candidate.words) || candidate.words.length > 200) {
+        throw new ApiError(400, 'Lyric words must be an array of at most 200 items.', 'invalid_lyrics');
+      }
+      words = candidate.words.map((w) => {
+        if (typeof w !== 'object' || w === null || Array.isArray(w)) {
+          throw new ApiError(400, 'Each lyric word must be an object.', 'invalid_lyrics');
+        }
+        const wc = w as Record<string, unknown>;
+        const ws = Number(wc.start);
+        const we = Number(wc.end);
+        if (!Number.isFinite(ws) || ws < 0 || !Number.isFinite(we) || we < ws || we > 86_400 || typeof wc.text !== 'string') {
+          throw new ApiError(400, 'Lyric word entries must have valid timestamps and text.', 'invalid_lyrics');
+        }
+        return { text: wc.text.slice(0, 200), start: ws, end: we };
+      });
+    }
+    out.push(words ? { start, end, text, words } : { start, end, text });
+  }
+  return out;
+}
 
 export async function handleLyricsRoutes(
   request: IncomingMessage,
@@ -61,22 +107,45 @@ export async function handleLyricsRoutes(
 
   // PUT /api/v1/lyrics/:trackId (save private manual/LRC lyrics for current user)
   if (method === 'PUT' && !action) {
+    if (trackId.length > 200) {
+      throw new ApiError(400, 'Track identifier is too long.', 'invalid_track_id');
+    }
     const ctx = requireAuth(request, auth);
     const body = await readJsonBody<{
       source?: 'lrc' | 'manual' | 'embedded';
       status?: 'ready' | 'estimated' | 'unverified';
       language?: string | null;
       confidence?: number | null;
-      lines?: LyricLine[];
+      lines?: unknown;
     }>(request, 512 * 1024);
-    const lines = Array.isArray(body.lines) ? body.lines : [];
+    const allowedSources = new Set(['lrc', 'manual', 'embedded']);
+    const allowedStatuses = new Set(['ready', 'estimated', 'unverified']);
+    const source = body.source ?? 'manual';
+    if (!allowedSources.has(source)) {
+      throw new ApiError(400, 'Unsupported lyrics source.', 'invalid_lyrics');
+    }
+    const status = body.status ?? 'ready';
+    if (!allowedStatuses.has(status)) {
+      throw new ApiError(400, 'Unsupported lyrics status.', 'invalid_lyrics');
+    }
+    const language = body.language == null
+      ? null
+      : typeof body.language === 'string' && body.language.trim().length <= 24
+        ? body.language.trim() || null
+        : (() => { throw new ApiError(400, 'Invalid lyrics language.', 'invalid_lyrics'); })();
+    const confidence = body.confidence == null
+      ? null
+      : typeof body.confidence === 'number' && Number.isFinite(body.confidence) && body.confidence >= 0 && body.confidence <= 1
+        ? body.confidence
+        : (() => { throw new ApiError(400, 'Lyrics confidence must be between 0 and 1.', 'invalid_lyrics'); })();
+    const lines = sanitizeLyricLinesInput(body.lines);
     await savePrivateLyrics(ctx.user.id, {
       trackId,
-      source: body.source ?? 'manual',
-      status: body.status ?? 'ready',
+      source,
+      status,
       granularity: lines.some((l) => l.words?.length) ? 'word' : lines.length ? 'line' : 'none',
-      language: body.language ?? null,
-      confidence: body.confidence ?? null,
+      language,
+      confidence,
       lines,
       updatedAt: Date.now(),
     });

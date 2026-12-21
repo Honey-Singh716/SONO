@@ -35,7 +35,7 @@ export function checkRateLimit(request: IncomingMessage, response: ServerRespons
   let max = 180;
   let windowMs = 60_000;
 
-  if (path.includes('/auth/login') || path.includes('/auth/register')) {
+  if (path.includes('/auth/login') || path.includes('/auth/register') || path.includes('/auth/check-phone')) {
     category = 'auth';
     max = 15;
   } else if (path.includes('/process')) {

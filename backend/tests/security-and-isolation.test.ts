@@ -259,3 +259,85 @@ test('universal catalog fetch-once and strict private database isolation between
   });
   assert.equal(delBByA.status, 404);
 });
+
+test('Hardening: JSON depth/prototype guards, lyrics validation, security headers, and check-phone rate limit', async () => {
+  resetRateLimitsForTest();
+
+  // 1. Baseline security headers on health endpoint
+  const health = await fetch(`${baseUrl}/api/v1/health`);
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(health.headers.get('x-frame-options'), 'DENY');
+  assert.equal(health.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+
+  // Register & sign in a user
+  const user = await registerClient('+14155550199', '2580');
+
+  // 2. Deeply nested JSON (exceeds MAX_JSON_NESTING_DEPTH = 32) is rejected before V8 JSON.parse unwind
+  const deepJson = `${'{"a":'.repeat(45)}1${'}'.repeat(45)}`;
+  const deepRes = await fetch(`${baseUrl}/api/v1/playlists`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrf },
+    body: deepJson,
+  });
+  assert.equal(deepRes.status, 400);
+
+  // 3. Prototype-pollution keys (__proto__) are rejected in JSON body and X-Upload-Meta
+  const protoBodyRes = await fetch(`${baseUrl}/api/v1/playlists`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrf },
+    body: '{"name":"Test","__proto__":{"polluted":true}}',
+  });
+  assert.equal(protoBodyRes.status, 400);
+
+  const validMp3 = Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02]);
+  const protoMetaRes = await fetch(`${baseUrl}/api/v1/uploads`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      Cookie: user.cookie,
+      'X-CSRF-Token': user.csrf,
+      'X-Upload-Meta': encodeURIComponent('{"title":"Track","__proto__":{"admin":true}}'),
+    },
+    body: validMp3,
+  });
+  assert.equal(protoMetaRes.status, 400);
+
+  // 4. Lyrics PUT input validation rejects malformed timestamps/lines and accepts valid ones
+  const badLyricsRes = await fetch(`${baseUrl}/api/v1/lyrics/openverse:shared-track-1`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrf },
+    body: JSON.stringify({
+      source: 'manual',
+      lines: [{ start: 10, end: 2, text: 'inverted times' }],
+    }),
+  });
+  assert.equal(badLyricsRes.status, 400);
+
+  const goodLyricsRes = await fetch(`${baseUrl}/api/v1/lyrics/openverse:shared-track-1`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrf },
+    body: JSON.stringify({
+      source: 'manual',
+      status: 'ready',
+      lines: [{ start: 1, end: 3.5, text: 'Verified lyric line' }],
+    }),
+  });
+  assert.equal(goodLyricsRes.status, 200);
+
+  // 5. /auth/check-phone enforces strict 15/min auth rate limit bucket (1 registration + 14 check-phone = 15 allowed, 15th check-phone -> 429)
+  let limitedStatus = 0;
+  for (let i = 0; i < 16; i += 1) {
+    const checkRes = await fetch(`${baseUrl}/api/v1/auth/check-phone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+14155550199' }),
+    });
+    if (checkRes.status === 429) {
+      limitedStatus = 429;
+      break;
+    }
+  }
+  assert.equal(limitedStatus, 429);
+  resetRateLimitsForTest();
+});

@@ -108,8 +108,10 @@ async function proxySafeExternalStream(
   let upstream: Response | null = null;
   for (let redirects = 0; redirects <= 4; redirects += 1) {
     try {
+      const rawRange = typeof request.headers.range === 'string' ? request.headers.range.trim() : '';
+      const safeRange = /^bytes=\d+-\d*$/i.test(rawRange) || /^bytes=-\d+$/i.test(rawRange) ? rawRange : undefined;
       const res = await fetch(currentUrl, {
-        headers: request.headers.range ? { Range: request.headers.range } : undefined,
+        headers: safeRange ? { Range: safeRange } : undefined,
         redirect: 'manual',
         signal: controller.signal,
       });

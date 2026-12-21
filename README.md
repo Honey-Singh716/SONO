@@ -12,7 +12,7 @@ Immersive music listening app built with a separated React + TypeScript + Vite f
 
 ## Requirements
 
-- Node.js 26 or newer (uses native TypeScript stripping and `node:sqlite`)
+- Node.js 24.24.0 LTS (`>=24.24.0 <25.0.0`; uses native TypeScript stripping and `node:sqlite`)
 - npm
 
 ## Local development

@@ -103,8 +103,17 @@ export async function addTracksToPlaylist(userId: string, playlistId: string, tr
 }
 
 export async function removeTracksFromPlaylist(userId: string, playlistId: string, trackIds: string[], expectedUpdatedAt?: number): Promise<Playlist> {
+  if (!Array.isArray(trackIds)) {
+    throw new ApiError(400, 'trackIds must be an array.', 'invalid_track_ids');
+  }
+  const cleanIds = [...new Set(
+    trackIds
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0 && id.length <= 200),
+  )].slice(0, 500);
   await requireOwnedPlaylist(userId, playlistId, expectedUpdatedAt);
-  await store.deletePlaylistTracks(playlistId, trackIds, Date.now());
+  await store.deletePlaylistTracks(playlistId, cleanIds, Date.now());
   const playlists = await listUserPlaylists(userId);
   return playlists.find((p) => p.id === playlistId)!;
 }

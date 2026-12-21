@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { config } from '../../config/env.ts';
 import { requireAuth, type AuthContext } from '../../middleware/auth.ts';
-import { ApiError, decodeHeader, readBody, readJsonBody, sendJson } from '../../utils/http.ts';
+import { ApiError, decodeHeader, parseSafeJsonObject, readBody, readJsonBody, sendJson } from '../../utils/http.ts';
 import {
   createPrivateUpload,
   decodeSafeDataImage,
@@ -43,8 +43,11 @@ export async function handleUploadRoutes(
     const metaHeader = decodeHeader(request.headers['x-upload-meta']);
     let parsedMeta: Partial<CreateUploadInput> = {};
     if (metaHeader) {
+      if (Buffer.byteLength(metaHeader, 'utf8') > 16 * 1024) {
+        throw new ApiError(400, 'Upload metadata header is too large.', 'invalid_meta');
+      }
       try {
-        parsedMeta = JSON.parse(metaHeader) as Partial<CreateUploadInput>;
+        parsedMeta = parseSafeJsonObject<Partial<CreateUploadInput>>(metaHeader, 16 * 1024, 12);
       } catch {
         throw new ApiError(400, 'Invalid upload metadata header.', 'invalid_meta');
       }
