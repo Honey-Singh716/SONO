@@ -89,7 +89,15 @@ export async function registerUser(
   }
 
   const { sessionToken, csrfToken } = createSession(userId, meta);
-  await ensureCloudAccount({ id: userId, phone, displayName: cleanName, createdAt: now });
+  try {
+    await ensureCloudAccount({ id: userId, phone, displayName: cleanName, createdAt: now });
+  } catch (error) {
+    // Do not leave a half-registered account: deleting the user row cascades
+    // to sessions, preferences and quota, so the phone can register cleanly.
+    privateDb.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    auditSecurityEvent('auth_register_rollback', userId, meta.ip, { phoneMasked: maskPhone(phone) });
+    throw error;
+  }
   auditSecurityEvent('auth_register', userId, meta.ip, { phoneMasked: maskPhone(phone) });
   return {
     user: { id: userId, phone, displayName: cleanName, createdAt: now },

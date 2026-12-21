@@ -541,10 +541,35 @@ const supabase = {
       updated_at: now,
     }, { onConflict: 'id' });
     if (error?.code === '23505' && error.message.includes('sono_users_phone_normalized_key')) {
+      // A sono_users row already owns this phone under a DIFFERENT user id.
+      // If that id is not a live SQLite user, the cloud row is an orphan left
+      // behind by an account reset or an ephemeral-database wipe — remove it
+      // (cascades its user data) and retry once. A live SQLite user with the
+      // same phone is a genuine duplicate and stays a 409.
+      const phoneNormalized = user.phone.replace(/[\s\-()]/g, '').trim();
+      const { data: conflictRow } = await sb().from('sono_users')
+        .select('id').eq('phone_normalized', phoneNormalized).maybeSingle();
+      const staleId = (conflictRow as { id?: string } | null)?.id;
+      const staleIsLive = !!staleId
+        && !!privateDb.prepare('SELECT id FROM users WHERE id = ?').get(staleId);
+      if (staleId && !staleIsLive) {
+        const { error: delErr } = await sb().from('sono_users').delete().eq('id', staleId);
+        throwIfError(delErr, 'ensureAccount orphan cleanup');
+        const retry = await sb().from('sono_users').upsert({
+          id: user.id,
+          phone: user.phone,
+          phone_normalized: phoneNormalized,
+          display_name: user.displayName,
+          created_at: user.createdAt || now,
+          updated_at: Date.now(),
+        }, { onConflict: 'id' });
+        throwIfError(retry.error, 'ensureAccount retry');
+        return;
+      }
       throw new ApiError(
         409,
-        'We could not verify your library account. Contact support to restore access.',
-        'cloud_identity_conflict',
+        'An account for this phone number already exists.',
+        'account_exists',
       );
     }
     throwIfError(error, 'ensureAccount');
