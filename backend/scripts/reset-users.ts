@@ -147,9 +147,16 @@ async function sbReset(snapshot: SbSnapshot): Promise<{ deleted: Record<string, 
   const userIdSet = new Set(snapshot.userIds);
 
   // Delete sono_users — FK ON DELETE CASCADE removes all user-owned rows.
-  const { error: delErr, count } = await sb.from('sono_users').delete({ count: 'exact' });
-  if (delErr) throw new Error(`delete sono_users: ${delErr.message}`);
-  deleted.sono_users = count ?? snapshot.counts.sono_users ?? 0;
+  // supabase-js requires a filter on DELETE, so delete by the snapshotted ids.
+  let deletedCount = 0;
+  if (snapshot.userIds.length) {
+    const { error: delErr, count } = await sb.from('sono_users')
+      .delete({ count: 'exact' })
+      .in('id', snapshot.userIds);
+    if (delErr) throw new Error(`delete sono_users: ${delErr.message}`);
+    deletedCount = count ?? snapshot.userIds.length;
+  }
+  deleted.sono_users = deletedCount;
 
   // Verify cascade actually removed child rows; report residuals.
   for (const table of SB_TABLES) {

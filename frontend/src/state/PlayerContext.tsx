@@ -237,11 +237,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
         const localTracks = store.tracks.get().filter((track) => !isDemoTrack(track));
         const serverTrackIds = new Set(bundle.tracks.map((t) => t.id));
+        const deadTrackIds = new Set<string>();
         for (const lt of localTracks) {
           if (serverTrackIds.has(lt.id) || !lt.blobKey) continue;
           try {
             const audioBlob = await idbGet(lt.blobKey);
-            if (!audioBlob || cancelled || epoch !== syncEpoch.current) continue;
+            if (cancelled || epoch !== syncEpoch.current) continue;
+            if (!audioBlob) {
+              // Blob was already migrated (and deleted locally) but the server
+              // lost the track — e.g. after an account reset. The audio is
+              // unrecoverable, so drop the ghost entry instead of showing a
+              // track that can never play.
+              deadTrackIds.add(lt.id);
+              continue;
+            }
             let artDataUrl: string | undefined;
             if (lt.artKey) {
               const artBlob = await idbGet(lt.artKey);
@@ -270,6 +279,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // Keep the local blob. The next visit retries this id.
           }
+        }
+        if (deadTrackIds.size) {
+          store.tracks.set(store.tracks.get().filter((t) => !deadTrackIds.has(t.id)));
         }
 
         const metaKey = scopedKey('sw:migratedMetaV1');
