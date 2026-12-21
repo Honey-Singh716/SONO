@@ -75,7 +75,9 @@ create index if not exists user_tracks_user_idx on public.user_tracks(user_id, c
 
 create table if not exists public.user_track_lyrics (
   user_id text not null references public.sono_users(id) on delete cascade,
-  track_id text not null references public.user_tracks(id) on delete cascade,
+  -- No FK on track_id: lyrics attach to catalog/provider track ids
+  -- (e.g. "jamendo:123") as well as user_tracks rows.
+  track_id text not null,
   source text not null,
   status text not null,
   granularity text not null,

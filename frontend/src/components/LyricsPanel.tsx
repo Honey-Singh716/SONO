@@ -178,9 +178,11 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
 
   const cleanTitle = displayTrackTitle(current.title);
   const meta = current.lyricsMeta;
-  const modelForQuality = quality === 'detailed'
-    ? 'medium'
-    : (caps.defaultModel && caps.defaultModel !== 'medium' ? caps.defaultModel : 'small');
+  const modelForQuality = isLocalMode
+    ? (quality === 'detailed'
+      ? 'medium'
+      : (caps.defaultModel && caps.defaultModel !== 'medium' ? caps.defaultModel : 'small'))
+    : (quality === 'detailed' ? 'whisper-large-v3' : 'whisper-large-v3-turbo');
   const catalogEligible = current.source === 'library'
     && (isLocalMode ? caps.allowAllCatalogTracks : current.lyricsTranscriptionEligible === true);
   const transcriptionCandidate = current.source === 'upload' || catalogEligible;
@@ -277,7 +279,7 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
     setGenStage('loading_model');
     updateTrack(current.id, { lyricsStatus: 'searching' });
     try {
-      const modelParam = isLocalMode ? modelForQuality : undefined;
+      const modelParam = modelForQuality;
       if (current.source === 'upload') {
         const audioBlob = current.blobKey ? await idbGet(current.blobKey) : undefined;
         let source: Blob | null = audioBlob ?? null;
@@ -485,6 +487,21 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
                         <Sparkles size={15} />
                         <span>Generate synced lyrics</span>
                       </button>
+                      <div className="lp-quality-row">
+                        <span>Speed &amp; detail</span>
+                        <div className="lp-quality-seg" role="group" aria-label="Sync quality">
+                          <button
+                            type="button"
+                            className={quality === 'fast' ? 'on' : ''}
+                            onClick={() => setQuality('fast')}
+                          >Fast</button>
+                          <button
+                            type="button"
+                            className={quality === 'detailed' ? 'on' : ''}
+                            onClick={() => setQuality('detailed')}
+                          >Detailed</button>
+                        </div>
+                      </div>
                     </div>
                   )
                 )}

@@ -289,7 +289,7 @@ export async function submitUploadTranscription(
     return { id: '', status: 'completed' as const, duplicate: true, cached: true };
   }
 
-  const model = mode === 'local' ? validateLocalModelOrThrow(metadata.model) : undefined;
+  const model = resolveJobModel(mode, metadata.model);
   return enqueuePrivateTranscription(userId, trackId, {
     ...metadata,
     source: 'upload',
@@ -347,7 +347,7 @@ export function submitCatalogTranscription(
     });
     return { id: '', status: 'completed' as const, duplicate: true, cached: true };
   }
-  const model = mode === 'local' ? validateLocalModelOrThrow(metadata.model) : undefined;
+  const model = resolveJobModel(mode, metadata.model);
   return enqueueSharedTranscription(userId, trackId, {
     ...metadata,
     source: 'catalog',
@@ -358,12 +358,27 @@ export function submitCatalogTranscription(
   });
 }
 
+const GROQ_WHISPER_MODELS = new Set(['whisper-large-v3', 'whisper-large-v3-turbo']);
+
 function validateLocalModelOrThrow(model: string | undefined): string {
   try {
     return sanitizeLocalModelName(model);
   } catch (error) {
     throw new LyricsError(400, error instanceof Error ? error.message : 'Invalid Whisper model name.');
   }
+}
+
+function validateGroqModelOrThrow(model: string | undefined): string | undefined {
+  if (model == null || !model.trim()) return undefined;
+  const name = model.trim();
+  if (!GROQ_WHISPER_MODELS.has(name)) {
+    throw new LyricsError(400, 'Groq transcription model must be whisper-large-v3 or whisper-large-v3-turbo.');
+  }
+  return name;
+}
+
+function resolveJobModel(mode: 'local' | 'groq', model: string | undefined): string | undefined {
+  return mode === 'local' ? validateLocalModelOrThrow(model) : validateGroqModelOrThrow(model);
 }
 
 function enqueuePrivateTranscription(userId: string, trackId: string, metadata: UploadMetadata, audio: Buffer) {
@@ -613,9 +628,17 @@ async function transcribeWithGroq(audio: Buffer, metadata: UploadMetadata): Prom
     throw new LyricsError(503, 'Groq transcription is not configured.');
   }
   const form = new FormData();
-  const file = new File([new Uint8Array(audio)], safeFilename(metadata.filename), { type: metadata.contentType });
+  // Groq rejects files without a recognized audio extension, so derive the
+  // name from the probed container type rather than trusting the client name.
+  const probed = inspectAudio(audio);
+  const contentType = probed?.contentType ?? metadata.contentType;
+  const ext = probed?.extension
+    ?? extensionFor(contentType, metadata.filename);
+  const safeExt = ext === '.audio' ? '.mp3' : ext;
+  const base = safeFilename(metadata.filename).replace(/\.[^.]+$/, '') || 'upload';
+  const file = new File([new Uint8Array(audio)], `${base}${safeExt}`, { type: contentType });
   form.append('file', file);
-  form.append('model', transcriptionModel());
+  form.append('model', groqModelFor(metadata));
   form.append('response_format', 'verbose_json');
   form.append('timestamp_granularities[]', 'segment');
   form.append('timestamp_granularities[]', 'word');
@@ -713,6 +736,10 @@ function assertTranscriptionConfigured(): 'local' | 'groq' {
   return mode;
 }
 
+function groqModelFor(metadata: UploadMetadata): string {
+  return validateGroqModelOrThrow(metadata.model) ?? transcriptionModel();
+}
+
 function transcriptionModel(): string {
   const model = config.groqModel;
   if (model !== 'whisper-large-v3' && model !== 'whisper-large-v3-turbo') {
@@ -765,6 +792,8 @@ function assertGlobalQueueAndQuota(duration: number, mode: TranscriptionMode): v
 function isRetryable(error: unknown): boolean {
   if (error instanceof LyricsError) return error.status >= 500;
   if (!(error instanceof Error)) return true;
+  // Deterministic data/constraint failures will never succeed on retry.
+  if (/foreign key|not-null|unique|check constraint|violates/i.test(error.message)) return false;
   const status = error.message.match(/failed \((\d{3})\)/)?.[1];
   return !status || status === '429' || Number(status) >= 500;
 }

@@ -726,7 +726,11 @@ const supabase = {
   },
 
   async deletePrivateTrackCascade(userId: string, trackId: string): Promise<void> {
-    // FK cascades remove lyrics/likes/playlist entries; delete the track row.
+    // user_track_lyrics.track_id has no FK (catalog ids allowed), so delete
+    // the user's lyrics row explicitly; user_id FK cascades the rest.
+    const { error: lyrErr } = await sb().from('user_track_lyrics')
+      .delete().eq('user_id', userId).eq('track_id', trackId);
+    throwIfError(lyrErr, 'deletePrivateTrackCascade lyrics');
     const { error } = await sb().from('user_tracks').delete().eq('id', trackId).eq('user_id', userId);
     throwIfError(error, 'deletePrivateTrackCascade');
   },
