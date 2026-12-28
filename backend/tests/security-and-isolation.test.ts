@@ -341,3 +341,60 @@ test('Hardening: JSON depth/prototype guards, lyrics validation, security header
   assert.equal(limitedStatus, 429);
   resetRateLimitsForTest();
 });
+
+test('Playback: CORP cross-origin, upload playback resolver, HEAD and Range streaming work reliably', async () => {
+  resetRateLimitsForTest();
+  const owner = await registerClient('+14155550177', '1357');
+  const other = await registerClient('+14155550178', '2468');
+
+  const sampleMp3 = Buffer.concat([
+    Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02]),
+    Buffer.alloc(256, 0xaa),
+  ]);
+  const uploadRes = await fetch(`${baseUrl}/api/v1/uploads`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'audio/mpeg',
+      Cookie: owner.cookie,
+      'X-CSRF-Token': owner.csrf,
+      'X-Upload-Meta': encodeURIComponent(JSON.stringify({ title: 'Playable Track', artist: 'Artist' })),
+    },
+    body: sampleMp3,
+  });
+  assert.equal(uploadRes.status, 201);
+  const { track } = await uploadRes.json() as { track: { id: string } };
+
+  // 1. Cross-Origin-Resource-Policy allows cross-site media playback (Vercel -> Render)
+  assert.equal(uploadRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+
+  // 2. Owner can resolve playback target and another user is blocked with 404
+  const playbackOwner = await fetch(`${baseUrl}/api/v1/uploads/${track.id}/playback`, {
+    headers: { Cookie: owner.cookie },
+  });
+  assert.equal(playbackOwner.status, 200);
+  const playbackBody = await playbackOwner.json() as { url: string; direct: boolean };
+  assert.equal(playbackBody.direct, false);
+  assert.equal(playbackBody.url, `/api/v1/uploads/${track.id}/audio`);
+
+  const playbackOther = await fetch(`${baseUrl}/api/v1/uploads/${track.id}/playback`, {
+    headers: { Cookie: other.cookie },
+  });
+  assert.equal(playbackOther.status, 404);
+
+  // 3. HEAD and Range byte requests return valid headers and slice
+  const headRes = await fetch(`${baseUrl}/api/v1/uploads/${track.id}/audio`, {
+    method: 'HEAD',
+    headers: { Cookie: owner.cookie },
+  });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('accept-ranges'), 'bytes');
+  assert.equal(headRes.headers.get('content-type'), 'audio/mpeg');
+  assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+
+  const rangeRes = await fetch(`${baseUrl}/api/v1/uploads/${track.id}/audio`, {
+    headers: { Cookie: owner.cookie, Range: 'bytes=0-63' },
+  });
+  assert.equal(rangeRes.status, 206);
+  assert.equal(rangeRes.headers.get('content-range'), `bytes 0-63/${sampleMp3.length}`);
+  assert.equal((await rangeRes.arrayBuffer()).byteLength, 64);
+});

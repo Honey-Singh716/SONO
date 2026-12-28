@@ -152,9 +152,22 @@ export class AudiusProvider implements CatalogProvider {
     }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
-      return safeHttpsUrl(location);
+      await response.body?.cancel();
+      if (!location) return null;
+      try {
+        return safeHttpsUrl(new URL(location, url).toString());
+      } catch {
+        return null;
+      }
     }
-    if (response.ok) return null;
+    if (response.ok) {
+      const ct = (response.headers.get('content-type') ?? '').toLowerCase();
+      await response.body?.cancel();
+      if (!ct || ct.startsWith('audio/') || ct === 'application/octet-stream') {
+        return safeHttpsUrl(response.url || url.toString());
+      }
+      return null;
+    }
     throw new ProviderError(`Audius stream resolution failed (${response.status})`, this.name, response.status);
   }
 

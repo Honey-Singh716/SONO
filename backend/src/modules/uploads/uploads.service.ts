@@ -1,4 +1,4 @@
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { config } from '../../config/env.ts';
 import { store, type TrackRow, type TrackLyricsRow } from '../../database/userStore.ts';
@@ -12,6 +12,7 @@ import {
 } from '../../database/mediaStore.ts';
 import { inspectAudio, inspectRasterImage } from '../../security/uploadValidation.ts';
 import { ApiError } from '../../utils/http.ts';
+import { proxySafeExternalStream } from '../../utils/streamProxy.ts';
 import type { LyricLine, LyricsMeta, StyleId, Track } from '../../../../shared/types/index.ts';
 
 export interface CreateUploadInput {
@@ -71,10 +72,11 @@ export async function createPrivateUpload(
   }
 
   const totalNewBytes = audioBuffer.length + (artworkBuffer?.length ?? 0);
-  await checkAndReserveQuota(userId, totalNewBytes);
-
   const trackId = meta.id && /^[0-9a-f-]{8,64}$/i.test(meta.id) ? meta.id : randomUUID();
-  const existing = await store.findTrackOwner(trackId);
+  const [, existing] = await Promise.all([
+    checkAndReserveQuota(userId, totalNewBytes),
+    store.findTrackOwner(trackId),
+  ]);
   const finalId = existing && existing.user_id !== userId ? randomUUID() : trackId;
   if (existing && existing.user_id === userId) {
     await releaseQuota(userId, totalNewBytes);
@@ -101,6 +103,8 @@ export async function createPrivateUpload(
   const createdAt = meta.createdAt && Number.isFinite(meta.createdAt) ? meta.createdAt : now;
 
   const storedKeys: string[] = [];
+  const lyricsGranularity = meta.lyrics?.some((l) => l.words?.length) ? 'word' : 'line';
+  const lyricsLinesJson = meta.lyrics?.length ? JSON.stringify(meta.lyrics) : null;
   const row: TrackRow = {
     id: finalId,
     user_id: userId,
@@ -130,24 +134,31 @@ export async function createPrivateUpload(
     updated_at: now,
   };
   try {
-    await mediaPut(audioStorageKey, audioBuffer, audioFormat.contentType);
-    storedKeys.push(audioStorageKey);
+    const uploads: Promise<void>[] = [
+      mediaPut(audioStorageKey, audioBuffer, audioFormat.contentType).then(() => {
+        storedKeys.push(audioStorageKey);
+      }),
+    ];
     if (artworkBuffer && artworkStorageKey && artworkMime) {
-      await mediaPut(artworkStorageKey, artworkBuffer, artworkMime);
-      storedKeys.push(artworkStorageKey);
+      uploads.push(
+        mediaPut(artworkStorageKey, artworkBuffer, artworkMime).then(() => {
+          storedKeys.push(artworkStorageKey);
+        }),
+      );
     }
+    await Promise.all(uploads);
 
     await store.insertPrivateTrack(row);
 
-    if (meta.lyrics?.length) {
+    if (lyricsLinesJson) {
       await store.upsertPrivateLyrics(userId, {
         trackId: finalId,
         source: meta.lyricsMeta?.source ?? 'lrc',
         status: meta.lyricsMeta?.status ?? 'ready',
-        granularity: meta.lyrics.some((l) => l.words?.length) ? 'word' : 'line',
+        granularity: lyricsGranularity,
         language: meta.lyricsMeta?.language ?? null,
         confidence: meta.lyricsMeta?.confidence ?? null,
-        linesJson: JSON.stringify(meta.lyrics),
+        linesJson: lyricsLinesJson,
         updatedAt: now,
       });
     }
@@ -159,10 +170,19 @@ export async function createPrivateUpload(
     throw error;
   }
 
-  const lyricsRow = meta.lyrics?.length
-    ? await store.getPrivateLyrics(userId, finalId)
-    : null;
-  return rowToTrack(row, lyricsRow ?? undefined);
+  const lyricsRow: TrackLyricsRow | undefined = lyricsLinesJson
+    ? {
+        track_id: finalId,
+        source: meta.lyricsMeta?.source ?? 'lrc',
+        status: meta.lyricsMeta?.status ?? 'ready',
+        granularity: lyricsGranularity,
+        language: meta.lyricsMeta?.language ?? null,
+        confidence: meta.lyricsMeta?.confidence ?? null,
+        lines_json: lyricsLinesJson,
+        updated_at: now,
+      }
+    : undefined;
+  return rowToTrack(row, lyricsRow);
 }
 
 export async function updatePrivateTrack(userId: string, trackId: string, patch: Partial<Track>): Promise<Track> {
@@ -223,10 +243,29 @@ export async function deletePrivateTrack(userId: string, trackId: string): Promi
   return true;
 }
 
+export async function getPrivatePlaybackTarget(
+  userId: string,
+  trackId: string,
+): Promise<{ url: string; direct: boolean }> {
+  const row = await getUserPrivateTrackRow(userId, trackId);
+  if (!row || !row.audio_storage_key) {
+    throw new ApiError(404, 'Private audio track not found.', 'not_found');
+  }
+  const signed = await mediaSignedUrl(row.audio_storage_key, 3600);
+  if (signed) {
+    return { url: signed, direct: true };
+  }
+  const local = mediaLocalFile(row.audio_storage_key);
+  if (!local) {
+    throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
+  }
+  return { url: `/api/v1/uploads/${encodeURIComponent(trackId)}/audio`, direct: false };
+}
+
 export async function streamPrivateTrackAudio(
   userId: string,
   trackId: string,
-  rangeHeader: string | undefined,
+  rangeOrRequest: string | IncomingMessage | undefined,
   response: ServerResponse,
 ): Promise<void> {
   const row = await getUserPrivateTrackRow(userId, trackId);
@@ -234,11 +273,25 @@ export async function streamPrivateTrackAudio(
     throw new ApiError(404, 'Private audio track not found.', 'not_found');
   }
 
-  // Supabase: hand the client a fresh short-lived signed URL. Supabase
-  // Storage honors Range requests, so seeking/scrubbing keeps working and
-  // the URL never outlives this request.
+  const req = typeof rangeOrRequest === 'object' && rangeOrRequest !== null ? rangeOrRequest : undefined;
+  const rangeHeader = typeof rangeOrRequest === 'string' ? rangeOrRequest : req?.headers.range;
+  const isHead = req ? (req.method ?? 'GET').toUpperCase() === 'HEAD' : false;
+
   const signed = await mediaSignedUrl(row.audio_storage_key, 3600);
   if (signed) {
+    // Browser <audio crossOrigin="use-credentials"> cannot follow a 302 redirect
+    // to Supabase's `Access-Control-Allow-Origin: *` CDN, so proxy when an
+    // Origin header or ?proxy=1 is present while keeping 302 for direct links.
+    const url = req ? new URL(req.url || '/', 'http://localhost') : null;
+    const forceProxy = url?.searchParams.get('proxy') === '1';
+    const hasOrigin = !!req?.headers.origin;
+    if (req && (forceProxy || hasOrigin)) {
+      await proxySafeExternalStream(signed, req, response, {
+        fallbackContentType: row.audio_mime || 'audio/mpeg',
+        cacheControl: 'private, no-store',
+      });
+      return;
+    }
     response.writeHead(302, { Location: signed, 'Cache-Control': 'private, no-store' }).end();
     return;
   }
@@ -262,8 +315,6 @@ export async function streamPrivateTrackAudio(
       response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
       return;
     }
-    const ranged = mediaLocalStream(row.audio_storage_key, { start, end });
-    if (!ranged) throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
     response.writeHead(206, {
       'Content-Type': contentType,
       'Content-Length': String(end - start + 1),
@@ -271,18 +322,28 @@ export async function streamPrivateTrackAudio(
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'private, no-store',
     });
+    if (isHead) {
+      response.end();
+      return;
+    }
+    const ranged = mediaLocalStream(row.audio_storage_key, { start, end });
+    if (!ranged) throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
     ranged.stream.pipe(response);
     return;
   }
 
-  const stream = mediaLocalStream(row.audio_storage_key);
-  if (!stream) throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
   response.writeHead(200, {
     'Content-Type': contentType,
     'Content-Length': String(size),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
   });
+  if (isHead) {
+    response.end();
+    return;
+  }
+  const stream = mediaLocalStream(row.audio_storage_key);
+  if (!stream) throw new ApiError(404, 'Audio file is missing from storage.', 'missing_file');
   stream.stream.pipe(response);
 }
 
@@ -357,8 +418,11 @@ export function decodeSafeDataImage(
 
 async function checkAndReserveQuota(userId: string, bytes: number): Promise<void> {
   const now = Date.now();
-  await store.ensureQuotaRow(userId, config.userQuotaBytes, now);
-  const row = await store.getQuota(userId);
+  let row = await store.getQuota(userId);
+  if (!row) {
+    await store.ensureQuotaRow(userId, config.userQuotaBytes, now);
+    row = await store.getQuota(userId);
+  }
   const used = row?.used_bytes ?? 0;
   const quota = row?.quota_bytes ?? config.userQuotaBytes;
   if (used + bytes > quota) {

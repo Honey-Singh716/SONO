@@ -6,6 +6,7 @@ import {
   createPrivateUpload,
   decodeSafeDataImage,
   deletePrivateTrack,
+  getPrivatePlaybackTarget,
   getUserPrivateTrackRow,
   listUserPrivateTracks,
   servePrivateTrackArtwork,
@@ -95,9 +96,16 @@ export async function handleUploadRoutes(
     return true;
   }
 
-  // GET /api/v1/uploads/:id/audio
-  if (method === 'GET' && sub === 'audio') {
-    await streamPrivateTrackAudio(ctx.user.id, trackId, request.headers.range, response);
+  // GET /api/v1/uploads/:id/playback (resolves direct signed URL or streaming path)
+  if (method === 'GET' && sub === 'playback') {
+    const target = await getPrivatePlaybackTarget(ctx.user.id, trackId);
+    sendJson(response, 200, target);
+    return true;
+  }
+
+  // GET / HEAD /api/v1/uploads/:id/audio
+  if ((method === 'GET' || method === 'HEAD') && sub === 'audio') {
+    await streamPrivateTrackAudio(ctx.user.id, trackId, request, response);
     return true;
   }
 

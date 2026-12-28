@@ -9,7 +9,8 @@ import React, {
 } from 'react';
 import { audioEngine } from '../audio/AudioEngine';
 import { idbDelete, idbGet, idbPut, scopedKey, store } from '../lib/storage';
-import { lyricsTrackPatch, requestTrackLyrics, validateTimedLyrics, waitForLyrics } from '../lyric/service';
+import { lyricsTrackPatch, requestTrackLyrics, validateTimedLyrics } from '../lyric/service';
+import { resolveMediaUrl } from '../services/apiClient';
 import {
   addPlaylistTracksApi,
   createPlaylistApi,
@@ -32,12 +33,21 @@ import {
 } from '../services/userApi';
 import type { AudioState, LyricLine, Playlist, Settings, Track, UserStateBundle, VisualPreset } from '../types';
 
+export interface UploadProgressInfo {
+  pct: number;
+  loaded: number;
+  total: number;
+  stage: 'uploading' | 'saving';
+}
+
 export interface UploadItem {
+  id?: string;
   file: File;
   title?: string;
   artist?: string;
   album?: string;
   year?: string;
+  style?: Track['style'];
   /** data URL artwork (embedded tag or user-picked) */
   artwork?: string;
   lyrics?: LyricLine[];
@@ -45,6 +55,9 @@ export interface UploadItem {
   lyricsMeta?: Track['lyricsMeta'];
   waveform?: number[];
   duration?: number;
+  onProgress?: (info: UploadProgressInfo) => void;
+  onSaved?: (track: Track) => void;
+  onFailed?: (error: Error) => void;
 }
 
 const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
@@ -84,6 +97,21 @@ export interface LyricsPreparationState {
   phase: LyricsPreparationPhase;
 }
 
+export interface BackgroundUploadTask {
+  id: string;
+  title: string;
+  artist: string;
+  artwork?: string;
+  size: number;
+  status: 'queued' | 'uploading' | 'saving' | 'done' | 'error';
+  pct: number;
+  loaded: number;
+  error?: string;
+  playlistId?: string;
+  localSrc: string;
+  item: UploadItem;
+}
+
 interface PlayerApi {
   tracks: Track[];
   catalogTracks: Track[];
@@ -96,6 +124,7 @@ interface PlayerApi {
   catalogFavoriteIds: string[];
   audio: AudioState;
   lyricsPreparation: LyricsPreparationState;
+  uploadTasks: BackgroundUploadTask[];
   playTrack: (t: Track, queue?: Track[]) => void;
   playQueue: (tracks: Track[], index?: number) => void;
   removeFromQueue: (index: number) => void;
@@ -114,6 +143,9 @@ interface PlayerApi {
   updateTrack: (id: string, patch: Partial<Track>) => void;
   removeTrack: (id: string) => void;
   addUploadedTracks: (items: UploadItem[]) => Promise<Track[]>;
+  startBackgroundUploads: (items: UploadItem[], options?: { playlistId?: string }) => Track[];
+  retryFailedUploads: () => void;
+  dismissUploadTasks: () => void;
   addPlaylist: (name: string, trackIds: string[], description?: string) => string;
   addToPlaylist: (playlistId: string, trackIds: string[]) => void;
   updatePlaylist: (playlistId: string, patch: Partial<Pick<Playlist, 'name' | 'description' | 'artwork'>>) => void;
@@ -145,9 +177,9 @@ export function usePlayer(): PlayerApi {
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<Settings>(initialSettings);
   const [tracks, setTracks] = useState<Track[]>(() => {
-    return store.tracks.get().filter((track) => !isDemoTrack(track));
+    return store.tracks.get().filter((track) => !isDemoTrack(track)).map(normalizeTrackSrc);
   });
-  const [catalogTracks, setCatalogTracks] = useState<Track[]>(() => store.catalogTracks.get());
+  const [catalogTracks, setCatalogTracks] = useState<Track[]>(() => store.catalogTracks.get().map(normalizeTrackSrc));
   const [playlists, setPlaylists] = useState<Playlist[]>(() => store.playlists.get());
   const [queueIds, setQueueIds] = useState<string[]>(() => store.queue.get().filter((id) => !id.startsWith('demo-')));
   const [queueIndex, setQueueIndex] = useState<number>(() =>
@@ -160,6 +192,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [lyricsPreparation, setLyricsPreparation] = useState<LyricsPreparationState>({
     trackId: null,
     phase: 'idle',
+  });
+  const [uploadTasks, setUploadTasks] = useState<BackgroundUploadTask[]>([]);
+  const uploadTasksRef = useRef<BackgroundUploadTask[]>([]);
+  const activeUploadWorkersRef = useRef(0);
+  const uploadHelpersRef = useRef<{
+    updateTrack: (id: string, patch: Partial<Track>) => void;
+    addToPlaylist: (playlistId: string, trackIds: string[]) => void;
+  }>({
+    updateTrack: () => {},
+    addToPlaylist: () => {},
   });
   const currentIdRef = useRef<string | null>(null);
   const playbackGenerationRef = useRef(0);
@@ -203,21 +245,51 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const serverIds = new Set(bundle.tracks.map((track) => track.id));
     const pending = store.tracks.get().filter((track) => (
       !isDemoTrack(track) && !!track.blobKey && !serverIds.has(track.id)
-    )).map((track) => ({ ...track, pendingUpload: true }));
+    )).map((track) => ({ ...normalizeTrackSrc(track), pendingUpload: true }));
     hydratedServerRef.current = true;
     setSettings({ ...DEFAULT_SETTINGS, ...bundle.settings });
-    setTracks([
-      ...pending,
-      ...bundle.tracks.map((track) => ({ ...track, favorite: track.favorite || likedSet.has(track.id) })),
-    ]);
-    setCatalogTracks(bundle.catalogTracks.map((track) => ({ ...track, favorite: likedSet.has(track.id) })));
+    setTracks((prev) => {
+      const prevById = new Map(prev.map((t) => [t.id, t]));
+      const activeLocalTasks = uploadTasksRef.current.filter((task) => task.status !== 'done' && !serverIds.has(task.id));
+      const mergedPending = pending.map((t) => {
+        const live = prevById.get(t.id);
+        return live?.src?.startsWith('blob:') ? { ...t, src: live.src, artwork: live.artwork || t.artwork } : t;
+      });
+      const inFlightTracks = activeLocalTasks
+        .filter((task) => !mergedPending.some((t) => t.id === task.id))
+        .map((task) => prevById.get(task.id))
+        .filter((t): t is Track => !!t);
+      return [
+        ...inFlightTracks,
+        ...mergedPending,
+        ...bundle.tracks.map((track) => ({ ...normalizeTrackSrc(track), favorite: track.favorite || likedSet.has(track.id) })),
+      ];
+    });
+    setCatalogTracks(bundle.catalogTracks.map((track) => ({ ...normalizeTrackSrc(track), favorite: likedSet.has(track.id) })));
     setPlaylists(bundle.playlists);
     setCatalogFavoriteIds(bundle.likedTrackIds);
     setRecentIds(bundle.recentIds);
     setPresets(bundle.presets);
     setQueueIds(bundle.queueIds);
     setQueueIndex(Math.min(bundle.queueIndex, Math.max(0, bundle.queueIds.length - 1)));
-  }, []);
+    if (pending.length) {
+      void Promise.all(pending.map(async (t) => {
+        let next = t;
+        if (t.blobKey && (!t.src || t.src.startsWith('blob:') || t.src === '')) {
+          const blob = await idbGet(t.blobKey).catch(() => undefined);
+          if (blob) next = { ...next, src: registerObjectUrl(URL.createObjectURL(blob)) };
+        }
+        if (t.artKey && (!t.artwork || t.artwork.startsWith('blob:') || t.artwork === '')) {
+          const blob = await idbGet(t.artKey).catch(() => undefined);
+          if (blob) next = { ...next, artwork: registerObjectUrl(URL.createObjectURL(blob)) };
+        }
+        return next;
+      })).then((hydratedPending) => {
+        const byId = new Map(hydratedPending.map((item) => [item.id, item]));
+        setTracks((prev) => prev.map((item) => byId.get(item.id) ?? item));
+      });
+    }
+  }, [registerObjectUrl]);
 
   const refreshServerState = useCallback(async () => {
     const epoch = ++syncEpoch.current;
@@ -431,19 +503,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // keep the audio element pointed at the current track (paused until play)
   useEffect(() => {
     if (!current) return;
-    const el = audioEngine.element;
-    const attr = el.getAttribute('src') ?? '';
-    if (!attr.endsWith(current.src)) audioEngine.setSrc(current.src);
+    const playableSrc = current.src?.startsWith('/api/') ? resolveMediaUrl(current.src) : current.src;
+    if (!playableSrc) return;
+    if (!audioEngine.isCurrentSrc(playableSrc)) {
+      audioEngine.setSrc(playableSrc);
+    } else {
+      audioEngine.warmSrc(playableSrc);
+    }
   }, [current]);
 
   const loadAndPlay = useCallback(
     (t: Track) => {
-      if (!audioEngine.element.src.endsWith(t.src)) audioEngine.setSrc(t.src);
-      audioEngine.play();
+      audioEngine.unlock();
+      const targetSrc = t.src?.startsWith('/api/') ? resolveMediaUrl(t.src) : t.src;
+      if (targetSrc) {
+        if (!audioEngine.isCurrentSrc(targetSrc)) audioEngine.setSrc(targetSrc);
+        audioEngine.play();
+      } else if (t.blobKey) {
+        void idbGet(t.blobKey).then((blob) => {
+          if (!blob) return;
+          const url = registerObjectUrl(URL.createObjectURL(blob));
+          setTracks((prev) => prev.map((item) => (item.id === t.id ? { ...item, src: url } : item)));
+          audioEngine.setSrc(url);
+          audioEngine.play();
+        });
+      }
       setRecentIds((prev) => [t.id, ...prev.filter((x) => x !== t.id)].slice(0, 30));
       void recordHistoryApi(t.id).catch(() => { /* non-blocking */ });
     },
-    [],
+    [registerObjectUrl],
   );
 
   const updateTrack = useCallback((id: string, patch: Partial<Track>) => {
@@ -451,10 +539,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCatalogTracks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 
     const local = store.tracks.get().find((track) => track.id === id);
-    if (!isCatalogTrack(id) && !local?.pendingUpload && !local?.blobKey) {
+    const inFlightUpload = uploadTasksRef.current.some((task) => task.id === id && task.status !== 'done');
+    if (!isCatalogTrack(id) && !local?.pendingUpload && !local?.blobKey && !inFlightUpload) {
       const isTransientSearching = Object.keys(patch).length === 1 && patch.lyricsStatus === 'searching';
       if (!isTransientSearching) {
-        void updatePrivateTrackApi(id, patch).then((saved) => {
+        void updatePrivateTrackApi(id, patch).then(({ track: saved }) => {
           setTracks((prev) => prev.map((track) => (track.id === id ? { ...track, ...saved } : track)));
         }).catch(() => { void refreshServerState().catch(() => { /* keep last confirmed state */ }); });
       }
@@ -508,8 +597,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playRequested: true,
     };
     playbackIntentRef.current = intent;
-    audioEngine.pause();
-    setLyricsPreparation({ trackId: track.id, phase: 'checking' });
+    // Unlock AudioContext and begin playback synchronously inside the user
+    // click/tap gesture so Safari, mobile Chrome, and autoplay policies never
+    // block audio behind async lyrics network requests.
+    audioEngine.unlock();
 
     const isActive = () =>
       playbackIntentRef.current === intent
@@ -528,7 +619,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       : undefined;
     const cachedLines = oldEstimatedLines ? [] : validateTimedLyrics(track.lyrics ?? [], track.duration ?? 0);
     if (cachedLines.length) {
-      setLyricsPreparation({ trackId: track.id, phase: 'preparing' });
       start({ ...track, lyrics: cachedLines }, 'ready');
       return;
     }
@@ -554,40 +644,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    updateTrack(track.id, { lyricsStatus: 'searching' });
-    setLyricsPreparation({ trackId: track.id, phase: 'fetching' });
-    const request = requestTrackLyrics(track);
-    void (async () => {
-      const result = await waitForLyrics(request, settings.lyricsPrepareTimeoutMs);
-      if (!isActive()) return;
-      if (result.kind === 'ready') {
-        setLyricsPreparation({ trackId: track.id, phase: 'preparing' });
-        const patch = lyricsTrackPatch(result.result);
-        updateTrack(track.id, patch);
-        start({ ...track, ...patch }, 'ready');
-        return;
-      }
-      if (result.kind === 'unavailable') {
-        updateTrack(track.id, { lyricsStatus: 'unavailable' });
-        start(track, 'unavailable');
-        return;
-      }
-
+    if (track.pendingUpload && !isCatalogTrack(track.id)) {
       start(track, 'playing-without');
-      void request.then((lateResult) => {
-        if (!isActive()) return;
-        if (!lateResult) {
-          updateTrack(track.id, { lyricsStatus: 'unavailable' });
-          setLyricsPreparation({ trackId: track.id, phase: 'unavailable' });
-          return;
-        }
-        setLyricsPreparation({ trackId: track.id, phase: 'preparing' });
-        const patch = lyricsTrackPatch(lateResult);
-        updateTrack(track.id, patch);
-        setLyricsPreparation({ trackId: track.id, phase: 'ready' });
-      });
-    })();
-  }, [loadAndPlay, settings.lyricsPrepareTimeoutMs, updateTrack]);
+      return;
+    }
+
+    updateTrack(track.id, { lyricsStatus: 'searching' });
+    start(track, 'fetching');
+    void requestTrackLyrics(track).then((result) => {
+      if (playbackGenerationRef.current !== intent.generation) return;
+      if (!result) {
+        updateTrack(track.id, { lyricsStatus: 'unavailable' });
+        setLyricsPreparation({ trackId: track.id, phase: 'unavailable' });
+        return;
+      }
+      const patch = lyricsTrackPatch(result);
+      updateTrack(track.id, patch);
+      setLyricsPreparation({ trackId: track.id, phase: 'ready' });
+    }).catch(() => {
+      if (playbackGenerationRef.current !== intent.generation) return;
+      updateTrack(track.id, { lyricsStatus: 'unavailable' });
+      setLyricsPreparation({ trackId: track.id, phase: 'unavailable' });
+    });
+  }, [loadAndPlay, updateTrack]);
 
   const playTrack = useCallback(
     (t: Track, q?: Track[]) => {
@@ -817,19 +896,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [tracks, refreshServerState, revokeTrackObjectUrls],
   );
 
-  const addUploadedTracks = useCallback(async (items: UploadItem[]) => {
-    const out: Track[] = [];
-    let rejected = 0;
-    for (const item of items) {
-      const f = item.file;
-      const isAudio = /audio\//.test(f.type) || AUDIO_EXT.test(f.name);
-      if (!isAudio || f.size === 0 || f.size > MAX_UPLOAD_BYTES) continue;
+    const updateTask = (taskId: string, patch: Partial<BackgroundUploadTask>) => {
+      const next = uploadTasksRef.current.map((t) => (t.id === taskId ? { ...t, ...patch } : t));
+      uploadTasksRef.current = next;
+      setUploadTasks(next);
+    };
 
-      const id = crypto.randomUUID();
-      const title = item.title?.trim() || f.name.replace(/\.[^.]+$/, '');
-      const artist = item.artist?.trim() || 'Unknown artist';
-      const album = item.album?.trim() || undefined;
-      const year = item.year?.trim() || undefined;
+    const runBackgroundTask = async (task: BackgroundUploadTask) => {
+      const item = task.item;
+      const f = item.file;
+      const blobKey = `blob:${task.id}`;
       const lyricsStatus: Track['lyricsStatus'] = item.lyrics?.length
         ? item.lyricsMeta?.source === 'lrc' ? 'lrc'
         : item.lyricsMeta?.source === 'embedded' ? 'embedded'
@@ -837,46 +913,126 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         : 'lrc'
         : item.lyricsText?.trim() ? 'embedded' : 'none';
 
+      updateTask(task.id, { status: 'uploading', pct: Math.max(2, task.pct), error: undefined });
       try {
         const uploaded = await uploadPrivateTrackApi({
-          id,
-          title,
-          artist,
-          album,
-          year,
+          id: task.id,
+          title: task.title,
+          artist: task.artist,
+          album: item.album?.trim() || undefined,
+          year: item.year?.trim() || undefined,
           duration: item.duration,
           waveform: item.waveform?.length ? item.waveform : undefined,
-          style: 'cinematic',
+          style: item.style ?? 'cinematic',
           lyrics: item.lyrics?.length ? item.lyrics : undefined,
           lyricsText: item.lyricsText?.trim() || undefined,
           lyricsStatus,
           lyricsMeta: item.lyricsMeta,
           createdAt: Date.now(),
-        }, f, item.artwork);
-        out.push(uploaded);
-      } catch (error) {
-        const blobKey = `blob:${id}`;
-        await idbPut(blobKey, f);
-        const artDataUrl = item.artwork;
-        const artKey = artDataUrl ? `art:${id}` : undefined;
-        if (artDataUrl && artKey) {
-          try {
-            const res = await fetch(artDataUrl);
-            const blob = await res.blob();
-            await idbPut(artKey, blob);
-          } catch {
-            /* embedded artwork is optional */
-          }
+        }, f, item.artwork, (progress) => {
+          updateTask(task.id, {
+            status: progress.stage,
+            pct: progress.pct,
+            loaded: progress.loaded,
+          });
+          item.onProgress?.(progress);
+        });
+
+        audioEngine.promoteSrc(task.localSrc, uploaded.src);
+        setTracks((prev) => prev.map((t) => (
+          t.id === task.id
+            ? {
+                ...uploaded,
+                style: item.style ?? uploaded.style,
+                lyrics: t.lyrics?.length ? t.lyrics : uploaded.lyrics,
+                lyricsText: t.lyricsText ?? uploaded.lyricsText,
+                lyricsStatus: t.lyrics?.length ? t.lyricsStatus : uploaded.lyricsStatus,
+                lyricsMeta: t.lyrics?.length ? t.lyricsMeta : uploaded.lyricsMeta,
+                pendingUpload: undefined,
+                blobKey: undefined,
+                artKey: undefined,
+              }
+            : t
+        )));
+        void idbDelete(blobKey).catch(() => { /* ignore */ });
+        void idbDelete(`art:${task.id}`).catch(() => { /* ignore */ });
+
+        if (task.playlistId) {
+          uploadHelpersRef.current.addToPlaylist(task.playlistId, [uploaded.id]);
         }
-        out.push({
+        if (!uploaded.lyrics?.length && !uploaded.lyricsText?.trim()) {
+          void requestTrackLyrics(uploaded).then((res) => {
+            uploadHelpersRef.current.updateTrack(uploaded.id, res ? lyricsTrackPatch(res) : { lyricsStatus: 'unavailable' });
+          }).catch(() => { /* optional */ });
+        }
+        updateTask(task.id, { status: 'done', pct: 100, loaded: task.size, error: undefined });
+        item.onSaved?.(uploaded);
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error('Upload failed');
+        updateTask(task.id, { status: 'error', pct: 0, error: err.message });
+        item.onFailed?.(err);
+      }
+    };
+
+    const pumpBackgroundQueue = () => {
+      const MAX_WORKERS = 2;
+      while (activeUploadWorkersRef.current < MAX_WORKERS) {
+        const nextTask = uploadTasksRef.current.find((t) => t.status === 'queued');
+        if (!nextTask) break;
+        activeUploadWorkersRef.current += 1;
+        void runBackgroundTask(nextTask).finally(() => {
+          activeUploadWorkersRef.current = Math.max(0, activeUploadWorkersRef.current - 1);
+          pumpBackgroundQueue();
+        });
+      }
+    };
+
+    const startBackgroundUploads = useCallback((items: UploadItem[], options?: { playlistId?: string }): Track[] => {
+      const valid = items.filter((item) => {
+        const f = item.file;
+        const isAudio = /audio\//.test(f.type) || AUDIO_EXT.test(f.name);
+        return isAudio && f.size > 0 && f.size <= MAX_UPLOAD_BYTES;
+      });
+      if (!valid.length) return [];
+
+      const createdTracks: Track[] = [];
+      const newTasks: BackgroundUploadTask[] = [];
+
+      for (const item of valid) {
+        const f = item.file;
+        const id = item.id && /^[0-9a-f-]{8,64}$/i.test(item.id) ? item.id : crypto.randomUUID();
+        const title = item.title?.trim() || f.name.replace(/\.[^.]+$/, '');
+        const artist = item.artist?.trim() || 'Unknown artist';
+        const album = item.album?.trim() || undefined;
+        const year = item.year?.trim() || undefined;
+        const style = item.style ?? 'cinematic';
+        const lyricsStatus: Track['lyricsStatus'] = item.lyrics?.length
+          ? item.lyricsMeta?.source === 'lrc' ? 'lrc'
+          : item.lyricsMeta?.source === 'embedded' ? 'embedded'
+          : item.lyricsMeta?.source === 'provider' ? 'provider'
+          : 'lrc'
+          : item.lyricsText?.trim() ? 'embedded' : 'none';
+
+        const localSrc = registerObjectUrl(URL.createObjectURL(f));
+        const blobKey = `blob:${id}`;
+        const artKey = item.artwork ? `art:${id}` : undefined;
+        void idbPut(blobKey, f).catch(() => { /* optional local cache */ });
+        if (item.artwork && artKey) {
+          void fetch(item.artwork)
+            .then((res) => res.blob())
+            .then((blob) => idbPut(artKey, blob))
+            .catch(() => { /* optional */ });
+        }
+
+        createdTracks.push({
           id,
           title,
           artist,
           album,
           year,
           format: (f.name.split('.').pop() || 'audio').toLowerCase(),
-          src: registerObjectUrl(URL.createObjectURL(f)),
-          artwork: artDataUrl ?? '',
+          src: localSrc,
+          artwork: item.artwork ?? '',
           artKey,
           duration: item.duration,
           waveform: item.waveform?.length ? item.waveform : undefined,
@@ -884,18 +1040,155 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           lyricsText: item.lyricsText?.trim() || undefined,
           lyricsStatus,
           lyricsMeta: item.lyricsMeta,
-          style: 'cinematic',
+          style,
           source: 'upload',
           blobKey,
           pendingUpload: true,
           createdAt: Date.now(),
         });
-        rejected += 1;
-        void error;
+
+        newTasks.push({
+          id,
+          title,
+          artist,
+          artwork: item.artwork,
+          size: f.size,
+          status: 'queued',
+          pct: 0,
+          loaded: 0,
+          playlistId: options?.playlistId,
+          localSrc,
+          item: { ...item, id },
+        });
       }
-    }
+
+      setTracks((prev) => [
+        ...createdTracks.filter((t) => !prev.some((p) => p.id === t.id)),
+        ...prev,
+      ]);
+      setQueueIds((prev) => [
+        ...createdTracks.map((t) => t.id),
+        ...prev.filter((id) => !createdTracks.some((track) => track.id === id)),
+      ]);
+
+      const nextTasks = [...uploadTasksRef.current.filter((t) => t.status !== 'done'), ...newTasks];
+      uploadTasksRef.current = nextTasks;
+      setUploadTasks(nextTasks);
+      pumpBackgroundQueue();
+      return createdTracks;
+    }, [registerObjectUrl]);
+
+    const retryFailedUploads = useCallback(() => {
+      const next = uploadTasksRef.current.map((t) => (
+        t.status === 'error' ? { ...t, status: 'queued' as const, pct: 0, loaded: 0, error: undefined } : t
+      ));
+      uploadTasksRef.current = next;
+      setUploadTasks(next);
+      pumpBackgroundQueue();
+    }, []);
+
+    const dismissUploadTasks = useCallback(() => {
+      const remaining = uploadTasksRef.current.filter((t) => t.status === 'queued' || t.status === 'uploading' || t.status === 'saving');
+      uploadTasksRef.current = remaining;
+      setUploadTasks(remaining);
+    }, []);
+
+    const addUploadedTracks = useCallback(async (items: UploadItem[]) => {
+    const valid = items.filter((item) => {
+      const f = item.file;
+      const isAudio = /audio\//.test(f.type) || AUDIO_EXT.test(f.name);
+      return isAudio && f.size > 0 && f.size <= MAX_UPLOAD_BYTES;
+    });
+    if (!valid.length) return [];
+
+    const results = new Array<Track | null>(valid.length).fill(null);
+    let rejected = 0;
+    let cursor = 0;
+    const concurrency = Math.min(2, valid.length);
+
+    const worker = async () => {
+      while (cursor < valid.length) {
+        const index = cursor++;
+        const item = valid[index];
+        const f = item.file;
+        const id = item.id && /^[0-9a-f-]{8,64}$/i.test(item.id) ? item.id : crypto.randomUUID();
+        const title = item.title?.trim() || f.name.replace(/\.[^.]+$/, '');
+        const artist = item.artist?.trim() || 'Unknown artist';
+        const album = item.album?.trim() || undefined;
+        const year = item.year?.trim() || undefined;
+        const style = item.style ?? 'cinematic';
+        const lyricsStatus: Track['lyricsStatus'] = item.lyrics?.length
+          ? item.lyricsMeta?.source === 'lrc' ? 'lrc'
+          : item.lyricsMeta?.source === 'embedded' ? 'embedded'
+          : item.lyricsMeta?.source === 'provider' ? 'provider'
+          : 'lrc'
+          : item.lyricsText?.trim() ? 'embedded' : 'none';
+
+        try {
+          const uploaded = await uploadPrivateTrackApi({
+            id,
+            title,
+            artist,
+            album,
+            year,
+            duration: item.duration,
+            waveform: item.waveform?.length ? item.waveform : undefined,
+            style,
+            lyrics: item.lyrics?.length ? item.lyrics : undefined,
+            lyricsText: item.lyricsText?.trim() || undefined,
+            lyricsStatus,
+            lyricsMeta: item.lyricsMeta,
+            createdAt: Date.now(),
+          }, f, item.artwork, item.onProgress);
+          results[index] = uploaded;
+          item.onSaved?.(uploaded);
+        } catch (error) {
+          const err = error instanceof Error ? error : new Error('Upload failed');
+          item.onFailed?.(err);
+          const blobKey = `blob:${id}`;
+          await idbPut(blobKey, f);
+          const artDataUrl = item.artwork;
+          const artKey = artDataUrl ? `art:${id}` : undefined;
+          if (artDataUrl && artKey) {
+            try {
+              const res = await fetch(artDataUrl);
+              const blob = await res.blob();
+              await idbPut(artKey, blob);
+            } catch {
+              /* embedded artwork is optional */
+            }
+          }
+          results[index] = {
+            id,
+            title,
+            artist,
+            album,
+            year,
+            format: (f.name.split('.').pop() || 'audio').toLowerCase(),
+            src: registerObjectUrl(URL.createObjectURL(f)),
+            artwork: artDataUrl ?? '',
+            artKey,
+            duration: item.duration,
+            waveform: item.waveform?.length ? item.waveform : undefined,
+            lyrics: item.lyrics?.length ? item.lyrics : undefined,
+            lyricsText: item.lyricsText?.trim() || undefined,
+            lyricsStatus,
+            lyricsMeta: item.lyricsMeta,
+            style,
+            source: 'upload',
+            blobKey,
+            pendingUpload: true,
+            createdAt: Date.now(),
+          };
+          rejected += 1;
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    const out = results.filter((t): t is Track => t !== null);
     if (out.length) {
-      setTracks((prev) => [...out, ...prev]);
+      setTracks((prev) => [...out.filter((t) => !prev.some((p) => p.id === t.id)), ...prev.map((p) => out.find((t) => t.id === p.id) ?? p)]);
       setQueueIds((prev) => [...out.map((t) => t.id), ...prev.filter((id) => !out.some((track) => track.id === id))]);
     }
     if (rejected) {
@@ -1038,6 +1331,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [refreshServerState, settings],
   );
 
+  useEffect(() => {
+    uploadHelpersRef.current = { updateTrack, addToPlaylist };
+  }, [updateTrack, addToPlaylist]);
+
   const applyPreset = useCallback(
     (id: string) => {
       const p = presets.find((x) => x.id === id);
@@ -1082,6 +1379,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       catalogFavoriteIds,
       audio,
       lyricsPreparation,
+      uploadTasks,
       playTrack,
       playQueue,
       removeFromQueue,
@@ -1100,6 +1398,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       updateTrack,
       removeTrack,
       addUploadedTracks,
+      startBackgroundUploads,
+      retryFailedUploads,
+      dismissUploadTasks,
       addPlaylist,
       addToPlaylist,
       updatePlaylist,
@@ -1115,15 +1416,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       tracks, catalogTracks, current, queue, queueIndex, settings, playlists, recentIds, audio, lyricsPreparation,
-      catalogFavoriteIds, toggleCatalogFavorite, isCatalogFavorite,
+      uploadTasks, catalogFavoriteIds, toggleCatalogFavorite, isCatalogFavorite,
       playTrack, playQueue, removeFromQueue, reorderQueue, clearQueue, playNextTrack, toggle, next, prev, updateSettings, toggleFavorite,
-      updateTrack, removeTrack, addUploadedTracks, addPlaylist, addToPlaylist,
+      updateTrack, removeTrack, addUploadedTracks, startBackgroundUploads, retryFailedUploads, dismissUploadTasks, addPlaylist, addToPlaylist,
       updatePlaylist, removePlaylistTracks, reorderPlaylistTrack, togglePlaylistFavorite, deletePlaylist, getTrack,
       presets, savePreset, applyPreset, deletePreset,
     ],
   );
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
+}
+
+function normalizeTrackSrc(track: Track): Track {
+  return {
+    ...track,
+    ...(track.src?.startsWith('/api/') ? { src: resolveMediaUrl(track.src) } : {}),
+    ...(track.artwork?.startsWith('/api/') ? { artwork: resolveMediaUrl(track.artwork) } : {}),
+  };
 }
 
 function isCatalogTrack(id: string): boolean {

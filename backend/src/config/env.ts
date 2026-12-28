@@ -161,7 +161,7 @@ export function loadConfig(): AppConfig {
     || 'http://localhost:5173,http://127.0.0.1:5173';
   const frontendOrigins = originsRaw
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   const legacyDb = process.env.SONGWRAP_DB_PATH?.trim();

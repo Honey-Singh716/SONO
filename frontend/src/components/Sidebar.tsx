@@ -22,12 +22,15 @@ const NAV = [
 ];
 
 export default function Sidebar() {
-  const { playlists, tracks, audio } = usePlayer();
+  const { playlists, tracks, catalogFavoriteIds, audio, uploadTasks } = usePlayer();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem(scopedKey('sw:sidebar')) === '1'; } catch { return false; }
   });
-  const favCount = tracks.filter((t) => t.favorite).length;
+  const trackFavIds = new Set(tracks.filter((t) => t.favorite).map((t) => t.id));
+  for (const id of catalogFavoriteIds) trackFavIds.add(id);
+  const favCount = trackFavIds.size;
+  const uploadingCount = uploadTasks.filter((t) => t.status === 'queued' || t.status === 'uploading' || t.status === 'saving').length;
 
   const setExpandedState = (nextCollapsed: boolean) => {
     setCollapsed(nextCollapsed);
@@ -91,6 +94,9 @@ export default function Sidebar() {
               {!collapsed && <span className="sb-link-text">{label}</span>}
               {!collapsed && to === '/listen' && audio.playing && (
                 <LiveEqualizer playing size="sm" className="sb-live-eq" />
+              )}
+              {!collapsed && to === '/create' && uploadingCount > 0 && (
+                <span className="sb-upload-badge" title={`${uploadingCount} uploading`}>{uploadingCount}</span>
               )}
             </NavLink>
           );

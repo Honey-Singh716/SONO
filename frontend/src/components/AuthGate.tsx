@@ -42,10 +42,20 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       setUser(currentAuthUser());
       setRecentPhones(getRecentPhones());
     };
+    const onSessionExpired = () => {
+      // Re-verify against the server: only drop to the login screen when the
+      // session is genuinely gone (covers spurious 401s too).
+      void restoreSession().then((restored) => {
+        setUser(restored);
+        setRecentPhones(getRecentPhones());
+      });
+    };
     window.addEventListener('sw:authchange', onAuth);
+    window.addEventListener('sw:sessionexpired', onSessionExpired);
     return () => {
       active = false;
       window.removeEventListener('sw:authchange', onAuth);
+      window.removeEventListener('sw:sessionexpired', onSessionExpired);
     };
   }, []);
 

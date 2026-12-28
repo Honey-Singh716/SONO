@@ -99,7 +99,9 @@ export default function PlayerBar() {
             </span>
             <div className="pb-meta">
               <div className="pb-title" title={displayTitle}>{displayTitle}</div>
-              <div className="pb-artist">{current.artist}</div>
+              <div className="pb-artist" role={audio.error ? 'status' : undefined}>
+                {audio.error ? audio.error : current.artist}
+              </div>
             </div>
           </Link>
           <motion.button

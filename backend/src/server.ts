@@ -10,7 +10,7 @@ import { logError, logInfo } from './utils/logger.ts';
 const catalog = new CatalogService();
 const server = createServer((request, response) => void createAppHandler(catalog)(request, response));
 
-server.requestTimeout = 30_000;
+server.requestTimeout = 120_000;
 server.headersTimeout = 35_000;
 
 recoverLyricsJobs();

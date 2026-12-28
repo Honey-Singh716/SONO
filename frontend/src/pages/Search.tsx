@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Search as SearchIcon, Play, Music2, ListMusic, User, Disc3, Heart } from 'lucide-react';
+import { Search as SearchIcon, Play, Music2, ListMusic, ListPlus, User, Disc3, Heart, X } from 'lucide-react';
 import { usePlayer } from '../state/PlayerContext';
 import { CatalogSkeleton } from '../components/CatalogSkeleton';
+import { LiveEqualizer } from '../components/MotionEffects';
+import { displayTrackTitle } from '../lib/trackTitle';
 import { formatCatalogDuration, searchCatalog, toPlayerTrack, type CatalogPage, type CatalogTrack } from '../lib/catalog';
 import type { Track } from '../types';
 import { safeExternalHref } from '../services/apiClient';
@@ -19,7 +21,7 @@ export default function Search() {
 }
 
 function SearchPage({ initialQuery }: { initialQuery: string }) {
-  const { tracks, playlists, playTrack, playQueue, toggleFavorite, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
+  const { tracks, playlists, current, audio, getTrack, playTrack, playQueue, playNextTrack, toggleFavorite, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
   const nav = useNavigate();
   const [q, setQ] = useState(initialQuery);
   const [filter, setFilter] = useState<SearchFilter>('all');
@@ -67,16 +69,19 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
     setLoadMoreError('');
     try {
       const next = await searchCatalog(query, undefined, catalog.items.length, catalog.limit);
-      setCatalogState((previous) => previous.query === query && previous.result
-        ? {
-            ...previous,
-            result: {
-              ...next,
-              offset: previous.result.offset,
-              items: [...previous.result.items, ...next.items],
-            },
-          }
-        : previous);
+      setCatalogState((previous) => {
+        if (previous.query !== query || !previous.result) return previous;
+        const seen = new Set(previous.result.items.map((item) => item.id));
+        const appended = next.items.filter((item) => !seen.has(item.id));
+        return {
+          ...previous,
+          result: {
+            ...next,
+            offset: previous.result.offset,
+            items: [...previous.result.items, ...appended],
+          },
+        };
+      });
     } catch (error) {
       setLoadMoreError(error instanceof Error ? error.message : 'Unable to load more music.');
     } finally {
@@ -140,28 +145,43 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
     || (filter === 'all' || filter === 'playlists') && playlistHits.length
   );
 
-  const SongRow = ({ t }: { t: Track }) => (
-    <div className="lib-card">
-      <button className="lib-art" onClick={() => playTrack(t, songHits)}>
-        {t.artwork ? <img src={t.artwork} alt="" /> : <Music2 size={22} />}
-        <span className="tc-play"><Play size={16} fill="currentColor" /></span>
-      </button>
-      <div className="lib-meta">
-        <div className="catalog-search-title">
-          <div className="lib-title">{t.title}</div>
-          <button
-            className={`catalog-favorite-inline${t.favorite ? ' on' : ''}`}
-            aria-label={t.favorite ? `Remove ${t.title} from favorites` : `Add ${t.title} to favorites`}
-            aria-pressed={!!t.favorite}
-            onClick={() => toggleFavorite(t.id)}
-          >
-            <Heart size={15} fill={t.favorite ? 'currentColor' : 'none'} />
-          </button>
+  const SongRow = ({ t }: { t: Track }) => {
+    const playing = current?.id === t.id && audio.playing;
+    const title = displayTrackTitle(t.title);
+    return (
+      <div className={`lib-card${playing ? ' is-playing' : ''}`}>
+        <button className="lib-art" onClick={() => playTrack(t, songHits)}>
+          {t.artwork ? <img src={t.artwork} alt="" /> : <Music2 size={22} />}
+          {playing && <span className="tc-playing-eq"><LiveEqualizer playing size="sm" /></span>}
+          <span className="tc-play"><Play size={16} fill="currentColor" /></span>
+        </button>
+        <div className="lib-meta">
+          <div className="catalog-search-title">
+            <div className="lib-title" title={title}>{title}</div>
+            <div className="catalog-row-actions">
+              <button
+                className="catalog-favorite-inline"
+                aria-label={`Play ${title} next`}
+                title="Play next"
+                onClick={() => playNextTrack(t)}
+              >
+                <ListPlus size={14} />
+              </button>
+              <button
+                className={`catalog-favorite-inline${t.favorite ? ' on' : ''}`}
+                aria-label={t.favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}
+                aria-pressed={!!t.favorite}
+                onClick={() => toggleFavorite(t.id)}
+              >
+                <Heart size={15} fill={t.favorite ? 'currentColor' : 'none'} />
+              </button>
+            </div>
+          </div>
+          <div className="lib-artist">{t.artist}{t.album ? ` · ${t.album}` : ''}</div>
         </div>
-        <div className="lib-artist">{t.artist}{t.album ? ` · ${t.album}` : ''}</div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="page">
@@ -175,6 +195,11 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') saveSearch(); }}
         />
+        {q && (
+          <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQ('')}>
+            <X size={15} />
+          </button>
+        )}
       </div>
 
       {!query && (
@@ -282,13 +307,13 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
           <h3>Playlists</h3>
           <div className="pl-wrap">
             {playlistHits.map((p) => {
-              const pts = p.trackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean) as Track[];
+              const pts = p.trackIds.map(getTrack).filter(Boolean) as Track[];
               return (
                 <div className="pl-card" key={p.id}>
                   <ListMusic size={20} />
                   <div className="pl-info">
                     <div className="lib-title">{p.name}</div>
-                    <div className="lib-artist">{pts.length} track(s)</div>
+                    <div className="lib-artist">{pts.length} {pts.length === 1 ? 'song' : 'songs'}</div>
                   </div>
                   <button className="ghost" disabled={!pts.length} onClick={() => playQueue(pts)}>
                     <Play size={14} fill="currentColor" /> Play
@@ -310,7 +335,6 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
         </section>
       )}
 
-      {catalogLoading && <p className="dim">Searching music providers…</p>}
       {catalogLoading && <CatalogSkeleton count={4} />}
       {catalogError && <p className="dim" role="status">Online search is temporarily unavailable. Showing matching music from your library.</p>}
       {(filter === 'all' || filter === 'songs') && visibleCatalogItems.length ? (
@@ -321,8 +345,10 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
               <CatalogSongRow
                 key={item.id}
                 item={item}
+                playing={current?.id === item.id && audio.playing}
                 favorite={isCatalogFavorite(item.id)}
                 onFavorite={() => toggleCatalogFavorite(item.id)}
+                onPlayNext={() => playNextTrack(toPlayerTrack(item))}
                 onPlay={() => {
                   const playableIndex = playableCatalogItems.findIndex((track) => track.id === item.id);
                   if (playableIndex >= 0) playQueue(catalogTracks, playableIndex);
@@ -351,34 +377,52 @@ function SearchPage({ initialQuery }: { initialQuery: string }) {
 
 function CatalogSongRow({
   item,
+  playing,
   favorite,
   onFavorite,
+  onPlayNext,
   onPlay,
 }: {
   item: CatalogTrack;
+  playing: boolean;
   favorite: boolean;
   onFavorite: () => void;
+  onPlayNext: () => void;
   onPlay: () => void;
 }) {
   const canPlay = item.streamable && !item.explicit;
+  const title = displayTrackTitle(item.title);
   const facts = [formatCatalogDuration(item.duration), ...item.genres.slice(0, 2)].filter(Boolean);
   return (
-    <div className="lib-card">
+    <div className={`lib-card${playing ? ' is-playing' : ''}`}>
       <button className="lib-art" onClick={onPlay} disabled={!canPlay} title={canPlay ? 'Play' : 'Not streamable'}>
         {item.artwork ? <img src={item.artwork} alt="" /> : <Music2 size={22} />}
+        {playing && <span className="tc-playing-eq"><LiveEqualizer playing size="sm" /></span>}
         {canPlay && <span className="tc-play"><Play size={16} fill="currentColor" /></span>}
       </button>
       <div className="lib-meta">
         <div className="catalog-search-title">
-          <div className="lib-title">{item.title}</div>
-          <button
-            className={`catalog-favorite-inline${favorite ? ' on' : ''}`}
-            aria-label={favorite ? `Remove ${item.title} from favorites` : `Add ${item.title} to favorites`}
-            aria-pressed={favorite}
-            onClick={onFavorite}
-          >
-            <Heart size={15} fill={favorite ? 'currentColor' : 'none'} />
-          </button>
+          <div className="lib-title" title={title}>{title}</div>
+          <div className="catalog-row-actions">
+            {canPlay && (
+              <button
+                className="catalog-favorite-inline"
+                aria-label={`Play ${title} next`}
+                title="Play next"
+                onClick={onPlayNext}
+              >
+                <ListPlus size={14} />
+              </button>
+            )}
+            <button
+              className={`catalog-favorite-inline${favorite ? ' on' : ''}`}
+              aria-label={favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}
+              aria-pressed={favorite}
+              onClick={onFavorite}
+            >
+              <Heart size={15} fill={favorite ? 'currentColor' : 'none'} />
+            </button>
+          </div>
         </div>
         <div className="catalog-search-artist">
           {item.artistImage && <img src={item.artistImage} alt="" loading="lazy" />}

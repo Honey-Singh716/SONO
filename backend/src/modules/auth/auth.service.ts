@@ -88,16 +88,17 @@ export async function registerUser(
     throw error;
   }
 
-  const { sessionToken, csrfToken } = createSession(userId, meta);
+  // Provision the cloud mirror BEFORE issuing a session. On failure the
+  // just-created user row is removed (cascades prefs/quota) so the phone can
+  // register cleanly once the cloud store recovers.
   try {
     await ensureCloudAccount({ id: userId, phone, displayName: cleanName, createdAt: now });
   } catch (error) {
-    // Do not leave a half-registered account: deleting the user row cascades
-    // to sessions, preferences and quota, so the phone can register cleanly.
     privateDb.prepare('DELETE FROM users WHERE id = ?').run(userId);
     auditSecurityEvent('auth_register_rollback', userId, meta.ip, { phoneMasked: maskPhone(phone) });
     throw error;
   }
+  const { sessionToken, csrfToken } = createSession(userId, meta);
   auditSecurityEvent('auth_register', userId, meta.ip, { phoneMasked: maskPhone(phone) });
   return {
     user: { id: userId, phone, displayName: cleanName, createdAt: now },
@@ -153,13 +154,15 @@ export async function loginUser(
     UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?
   `).run(now, row.id);
 
-  const { sessionToken, csrfToken } = createSession(row.id, meta);
+  // Provision the cloud mirror before creating the session so a Supabase
+  // failure cannot leave an orphaned session row behind.
   await ensureCloudAccount({
     id: row.id,
     phone: row.phone,
     displayName: row.display_name,
     createdAt: row.created_at,
   });
+  const { sessionToken, csrfToken } = createSession(row.id, meta);
   auditSecurityEvent('auth_login_success', row.id, meta.ip, {});
   return {
     user: {

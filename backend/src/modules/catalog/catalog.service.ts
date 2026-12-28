@@ -24,11 +24,13 @@ import type { CatalogProvider } from './catalog.types.ts';
 import type { CatalogResponse, CatalogTrack, ProviderAlbum, ProviderArtist, ProviderName } from '../../../../shared/types/index.ts';
 
 const CACHE_TTL = 5 * 60 * 1000;
+const STREAM_URL_TTL = 3 * 60 * 1000;
 
 export class CatalogService {
   private readonly providers: Record<ProviderName, CatalogProvider>;
   private readonly inFlightCatalog = new Map<string, Promise<CatalogResponse>>();
   private readonly inFlightEntities = new Map<string, Promise<unknown>>();
+  private readonly streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
 
   constructor(providers?: Partial<Record<ProviderName, CatalogProvider>>) {
     this.providers = {
@@ -325,6 +327,9 @@ export class CatalogService {
   }
 
   async getStreamUrl(trackId: string): Promise<string | null> {
+    const cached = this.streamUrlCache.get(trackId);
+    if (cached && cached.expiresAt > Date.now()) return cached.url;
+
     const parsed = providerId(trackId);
     if (!parsed) return null;
     const provider = this.providers[parsed.provider];
@@ -335,7 +340,24 @@ export class CatalogService {
       (track.provider === 'openverse' || track.provider === 'archive' || track.provider === 'jamendo')
       && !isPermittedTrack(track)
     ) return null;
-    return provider.getStreamUrl(parsed.id);
+
+    let streamUrl: string | null = null;
+    try {
+      streamUrl = await provider.getStreamUrl(parsed.id);
+    } catch {
+      streamUrl = null;
+    }
+    if (!streamUrl && track.audioUrl) {
+      streamUrl = track.audioUrl;
+    }
+    if (streamUrl) {
+      if (this.streamUrlCache.size >= 500) {
+        const oldest = this.streamUrlCache.keys().next().value;
+        if (oldest) this.streamUrlCache.delete(oldest);
+      }
+      this.streamUrlCache.set(trackId, { url: streamUrl, expiresAt: Date.now() + STREAM_URL_TTL });
+    }
+    return streamUrl;
   }
 
   async getLocalTranscriptionSource(trackId: string): Promise<{

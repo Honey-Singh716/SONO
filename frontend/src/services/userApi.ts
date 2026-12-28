@@ -170,41 +170,69 @@ export async function uploadPrivateTrackApi(
   },
   audioBlob: Blob,
   artworkDataUrl?: string,
+  onProgress?: (progress: { pct: number; loaded: number; total: number; stage: 'uploading' | 'saving' }) => void,
 ): Promise<Track> {
-  const headers = new Headers({
-    'Content-Type': audioBlob.type || 'application/octet-stream',
-    'X-Upload-Meta': encodeURIComponent(JSON.stringify(meta)),
-  });
+  const metaJson = JSON.stringify(meta);
   const csrf = getCsrfToken();
-  if (csrf) headers.set('X-CSRF-Token', csrf);
+  const totalBytes = audioBlob.size;
 
-  const response = await fetch(apiUrl('/api/v1/uploads'), {
-    method: 'POST',
-    headers,
-    body: audioBlob,
-    credentials: 'include',
+  const payload = await new Promise<{ track?: Track; error?: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', apiUrl('/api/v1/uploads'), true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.setRequestHeader('Content-Type', audioBlob.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-Upload-Meta', encodeURIComponent(metaJson));
+    if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+
+    xhr.upload.onprogress = (event) => {
+      if (!onProgress) return;
+      const total = event.lengthComputable && event.total > 0 ? event.total : totalBytes;
+      const loaded = Math.min(total, event.loaded);
+      const pct = total > 0 ? Math.min(96, Math.round((loaded / total) * 96)) : 50;
+      onProgress({ pct, loaded, total, stage: loaded >= total ? 'saving' : 'uploading' });
+    };
+    xhr.upload.onload = () => {
+      onProgress?.({ pct: 96, loaded: totalBytes, total: totalBytes, stage: 'saving' });
+    };
+    xhr.onload = () => {
+      let body: { track?: Track; error?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText || '{}') as { track?: Track; error?: string };
+      } catch {
+        body = {};
+      }
+      if (xhr.status < 200 || xhr.status >= 300 || !body.track) {
+        reject(new Error(body.error || `Upload failed (${xhr.status})`));
+        return;
+      }
+      resolve(body);
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading track.'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out. Check your connection and try again.'));
+    xhr.timeout = 120_000;
+    xhr.send(audioBlob);
   });
-  const payload = await response.json().catch(() => ({})) as { track?: Track; error?: string };
-  if (!response.ok || !payload.track) {
-    throw new Error(payload.error || `Upload failed (${response.status})`);
-  }
 
+  const uploadedTrack = payload.track!;
   if (artworkDataUrl?.startsWith('data:image/')) {
     try {
-      await apiFetch(`/api/v1/uploads/${encodeURIComponent(payload.track.id)}/artwork`, {
+      await apiFetch(`/api/v1/uploads/${encodeURIComponent(uploadedTrack.id)}/artwork`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ artworkDataUrl }),
       });
+      onProgress?.({ pct: 100, loaded: totalBytes, total: totalBytes, stage: 'saving' });
       return normalizeTrackMedia({
-        ...payload.track,
-        artwork: `/api/v1/uploads/${encodeURIComponent(payload.track.id)}/artwork`,
+        ...uploadedTrack,
+        artwork: `/api/v1/uploads/${encodeURIComponent(uploadedTrack.id)}/artwork`,
       });
     } catch {
       // Optional artwork failure should not lose uploaded audio
     }
   }
-  return normalizeTrackMedia(payload.track);
+  onProgress?.({ pct: 100, loaded: totalBytes, total: totalBytes, stage: 'saving' });
+  return normalizeTrackMedia(uploadedTrack);
 }
 
 export async function updatePrivateTrackApi(trackId: string, patch: Partial<Track>): Promise<{ track: Track }> {

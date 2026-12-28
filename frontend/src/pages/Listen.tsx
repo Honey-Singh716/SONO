@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft, Disc3, Loader2, ListMusic, ListPlus, X,
   Maximize, Minimize, ChevronLeft, ChevronRight, Play, Pause, Type,
-  Music2, Waves, Heart, MoreHorizontal, Settings2,
+  Music2, Waves, Heart, MoreHorizontal, Settings2, Sparkles,
 } from 'lucide-react';
 import { usePlayer } from '../state/PlayerContext';
 import { STYLES } from '../visual/styles';
@@ -17,7 +17,9 @@ import LyricsEditor from '../components/LyricsEditor';
 import { AudioReactiveStage } from '../components/MotionEffects';
 import VisualCanvas from '../visual/VisualCanvas';
 import AmbientField from '../lyric/AmbientField';
-import type { LyricTemplateId } from '../types';
+import type { LyricTemplateId, StyleId } from '../types';
+
+const STYLE_ORDER = Object.keys(STYLES) as StyleId[];
 
 const ACCENTS = ['#e8c478', '#7fd4a8', '#e88ba8', '#8fb4e8', '#c9a2e8'];
 
@@ -72,12 +74,22 @@ export default function Listen() {
   const [plOpen, setPlOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [autoShowcase, setAutoShowcase] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [newPlName, setNewPlName] = useState('');
   const idle = useIdleChrome(audio.playing);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const style = settings.visualStyle;
+  useEffect(() => {
+    if (!autoShowcase || mode !== 'visual') return;
+    const timer = window.setInterval(() => {
+      const idx = STYLE_ORDER.indexOf(settings.visualStyle);
+      const nextStyle = STYLE_ORDER[(idx + 1) % STYLE_ORDER.length];
+      updateSettings({ visualStyle: nextStyle });
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [autoShowcase, mode, settings.visualStyle, updateSettings]);
   const templateId: LyricTemplateId = settings.lyricTemplate;
   const Template = LYRIC_TEMPLATES.find((t) => t.id === templateId)?.Component;
   const hasLyrics = !!current?.lyrics?.length;
@@ -293,8 +305,17 @@ export default function Listen() {
 
       <div className={`listen-workspace ${panelOpen && mode === 'visual' ? 'settings-open' : ''}`}>
         <main className="listen-main">
+          <AnimatePresence mode="wait">
           {mode === 'visual' && (
-            <section className="visual-stage" aria-label="Music visualization">
+            <motion.section
+              key="stage-visual"
+              className="visual-stage"
+              aria-label="Music visualization"
+              initial={{ opacity: 0, scale: 0.985, filter: 'blur(6px)' }}
+              animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+              exit={{ opacity: 0, scale: 0.99, filter: 'blur(6px)' }}
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            >
               <div className="visual-stage-content">
                 <VisualCanvas style={style} artworkUrl={current.artwork || null} title={displayTitle} opts={opts} />
                 <AmbientField />
@@ -345,7 +366,19 @@ export default function Listen() {
                 )}
 
                 <div className="visual-stage-context">
-                  <button onClick={() => setPanelOpen(true)} title="Change visual style">{STYLES[style].name}</button>
+                  <button onClick={() => setPanelOpen(true)} title="Change visual style">
+                    <AnimatePresence mode="wait">
+                      <motion.span
+                        key={style}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.22 }}
+                      >
+                        {STYLES[style].name}
+                      </motion.span>
+                    </AnimatePresence>
+                  </button>
                   <button onClick={() => setPanelOpen(true)} title="Change lyric style">{activeLyricTemplate?.name ?? 'Classic'}</button>
                 </div>
                 <div className="visual-stage-controls">
@@ -356,12 +389,59 @@ export default function Listen() {
                     {isFullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
                   </button>
                 </div>
+
+                <div className="visual-effect-dock" role="toolbar" aria-label="Switch visual effects">
+                  <button
+                    type="button"
+                    className={`ved-cycle ${autoShowcase ? 'on' : ''}`}
+                    onClick={() => setAutoShowcase((v) => !v)}
+                    aria-pressed={autoShowcase}
+                    title={autoShowcase ? 'Pause automatic effect transitions' : 'Auto-transition through all visual effects'}
+                  >
+                    <Sparkles size={12} />
+                    <span>{autoShowcase ? 'Cycling' : 'Showcase'}</span>
+                  </button>
+                  <div className="ved-pills">
+                    {STYLE_ORDER.map((id) => {
+                      const active = style === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`ved-pill ${active ? 'on' : ''}`}
+                          onClick={() => {
+                            setAutoShowcase(false);
+                            updateSettings({ visualStyle: id });
+                          }}
+                          title={STYLES[id].blurb}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="visual-effect-pill"
+                              className="ved-pill-bg"
+                              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                            />
+                          )}
+                          <span>{STYLES[id].name.replace(' Poster', '').replace(' Memories', '').replace(' Flow', '').replace(' Poetry', '')}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-            </section>
+            </motion.section>
           )}
 
           {mode === 'lyrics' && (
-            <section className="visual-stage lyrics-stage" aria-label="Synchronized lyrics">
+            <motion.section
+              key="stage-lyrics"
+              className="visual-stage lyrics-stage"
+              aria-label="Synchronized lyrics"
+              initial={{ opacity: 0, scale: 0.985, filter: 'blur(6px)' }}
+              animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+              exit={{ opacity: 0, scale: 0.99, filter: 'blur(6px)' }}
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            >
               <div className="visual-stage-content">
                 {current.artwork && (
                   <div className="audio-stage-art-blur" style={{ backgroundImage: `url(${current.artwork})` }} aria-hidden="true" />
@@ -384,11 +464,19 @@ export default function Listen() {
                   </div>
                 )}
               </div>
-            </section>
+            </motion.section>
           )}
 
           {mode === 'standard' && (
-            <section className="visual-stage standard-stage" aria-label="Album artwork">
+            <motion.section
+              key="stage-standard"
+              className="visual-stage standard-stage"
+              aria-label="Album artwork"
+              initial={{ opacity: 0, scale: 0.985, filter: 'blur(6px)' }}
+              animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+              exit={{ opacity: 0, scale: 0.99, filter: 'blur(6px)' }}
+              transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            >
               <AudioReactiveStage artwork={current.artwork} playing={audio.playing}>
                 <div className="standard-art-frame">
                   {current.artwork
@@ -396,8 +484,9 @@ export default function Listen() {
                     : <Disc3 size={64} aria-hidden="true" />}
                 </div>
               </AudioReactiveStage>
-            </section>
+            </motion.section>
           )}
+          </AnimatePresence>
 
           <section className="listen-track-info">
             {current.artwork

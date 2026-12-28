@@ -6,6 +6,7 @@ import { PlayerProvider, usePlayer } from './state/PlayerContext';
 import AuthGate from './components/AuthGate';
 import Sidebar from './components/Sidebar';
 import PlayerBar from './components/PlayerBar';
+import UploadStatusPill from './components/UploadStatusPill';
 import HomePage from './pages/Home';
 import Discover from './pages/Discover';
 import Listen from './pages/Listen';
@@ -119,6 +120,7 @@ function Shell() {
             </motion.div>
           </AnimatePresence>
         </main>
+        <UploadStatusPill />
         <PlayerBar />
       </div>
       <nav className="mobile-nav">

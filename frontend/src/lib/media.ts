@@ -73,16 +73,67 @@ export async function readAudioMeta(file: File): Promise<AudioMeta> {
   ]);
 }
 
-/** Decode audio and return RMS peaks (0..1) — used for waveform display. */
-export async function waveformPeaks(file: File, buckets = 160): Promise<number[]> {
+const MAX_WAVEFORM_BYTES = 35 * 1024 * 1024;
+
+/** Resize/compress cover art to a fast ~35–70 KB JPEG data URL so uploads stay snappy. */
+export async function compressArtworkDataUrl(
+  input: Blob | string,
+  maxDim = 640,
+  quality = 0.84,
+): Promise<string> {
+  const rawUrl = typeof input === 'string'
+    ? input
+    : await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error ?? new Error('Unable to read image'));
+        reader.readAsDataURL(input);
+      });
+  if (typeof document === 'undefined') return rawUrl;
   try {
-    const ab = await file.arrayBuffer();
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = rawUrl;
+    });
+    const w = img.naturalWidth || maxDim;
+    const h = img.naturalHeight || maxDim;
+    if (w <= maxDim && h <= maxDim && rawUrl.length < 140_000) return rawUrl;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const targetW = Math.max(1, Math.round(w * scale));
+    const targetH = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawUrl;
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const compressed = canvas.toDataURL('image/jpeg', quality);
+    return compressed && compressed.length < rawUrl.length ? compressed : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/** Decode audio and return RMS peaks (0..1) — used for waveform display.
+ *  Bounded by file size and timeout so huge lossless files never block upload. */
+export async function waveformPeaks(file: File, buckets = 120): Promise<number[]> {
+  if (file.size > MAX_WAVEFORM_BYTES) return [];
+  try {
+    const ab = await Promise.race([
+      file.arrayBuffer(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500)),
+    ]);
     const AC: typeof AudioContext =
       window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AC();
     let buf: AudioBuffer;
     try {
-      buf = await ctx.decodeAudioData(ab);
+      buf = await Promise.race([
+        ctx.decodeAudioData(ab),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500)),
+      ]);
     } finally {
       void ctx.close?.();
     }

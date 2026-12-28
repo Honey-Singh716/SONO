@@ -7,7 +7,7 @@ export function applySecurityHeaders(response: ServerResponse, requestId: string
   response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
-  response.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   response.setHeader('X-XSS-Protection', '0');
   if (process.env.NODE_ENV === 'production') {
     response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

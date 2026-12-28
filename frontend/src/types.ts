@@ -38,6 +38,7 @@ export interface AudioState {
   levelHistory: number[];
   motionSpeed: number;
   motionIntensity: number;
+  error?: string | null;
 }
 
 export interface SectionRange {

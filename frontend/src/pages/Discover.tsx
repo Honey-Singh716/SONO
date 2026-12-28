@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Heart, Music2, Play } from 'lucide-react';
+import { Heart, ListPlus, Music2, Play } from 'lucide-react';
 import { usePlayer } from '../state/PlayerContext';
 import { CatalogSkeleton } from '../components/CatalogSkeleton';
+import { LiveEqualizer } from '../components/MotionEffects';
+import { displayTrackTitle } from '../lib/trackTitle';
 import {
   formatCatalogDuration,
   getTrendingCatalog,
@@ -12,7 +14,7 @@ import {
 } from '../lib/catalog';
 
 export default function Discover() {
-  const { playQueue, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
+  const { current, audio, playQueue, playNextTrack, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
   const navigate = useNavigate();
   const [catalog, setCatalog] = useState<CatalogPage | null>(null);
   const [catalogError, setCatalogError] = useState('');
@@ -61,6 +63,10 @@ export default function Discover() {
     const index = playable.findIndex((track) => track.id === item.id);
     if (index >= 0) playQueue(playerTracks, index);
   };
+  const playNextItem = (item: CatalogTrack) => {
+    if (!item.streamable || item.explicit) return;
+    playNextTrack(toPlayerTrack(item));
+  };
   const openArtist = (item: CatalogTrack) => {
     if (item.providerArtistId) {
       navigate(`/artist/${encodeURIComponent(`${item.provider}:${item.providerArtistId}`)}`);
@@ -80,9 +86,12 @@ export default function Discover() {
     setLoadingMore(true);
     try {
       const next = await getTrendingCatalog(undefined, catalog.items.length, catalog.limit);
-      setCatalog((previous) => previous
-        ? { ...next, offset: previous.offset, items: [...previous.items, ...next.items] }
-        : previous);
+      setCatalog((previous) => {
+        if (!previous) return previous;
+        const seen = new Set(previous.items.map((item) => item.id));
+        const appended = next.items.filter((item) => !seen.has(item.id));
+        return { ...next, offset: previous.offset, items: [...previous.items, ...appended] };
+      });
     } catch (error) {
       setCatalogError(error instanceof Error ? error.message : 'Unable to load more music.');
     } finally {
@@ -115,8 +124,10 @@ export default function Discover() {
               <DiscoverTrack
                 key={item.id}
                 item={item}
+                playing={current?.id === item.id && audio.playing}
                 favorite={isCatalogFavorite(item.id)}
                 onPlay={() => play(item)}
+                onPlayNext={() => playNextItem(item)}
                 onFavorite={() => toggleCatalogFavorite(item.id)}
               />
             ))}
@@ -132,8 +143,10 @@ export default function Discover() {
               <DiscoverTrack
                 key={item.id}
                 item={item}
+                playing={current?.id === item.id && audio.playing}
                 favorite={isCatalogFavorite(item.id)}
                 onPlay={() => play(item)}
+                onPlayNext={() => playNextItem(item)}
                 onFavorite={() => toggleCatalogFavorite(item.id)}
               />
             ))}
@@ -149,8 +162,10 @@ export default function Discover() {
               <DiscoverTrack
                 key={item.id}
                 item={item}
+                playing={current?.id === item.id && audio.playing}
                 favorite={isCatalogFavorite(item.id)}
                 onPlay={() => play(item)}
+                onPlayNext={() => playNextItem(item)}
                 onFavorite={() => toggleCatalogFavorite(item.id)}
               />
             ))}
@@ -230,30 +245,48 @@ export default function Discover() {
 
 function DiscoverTrack({
   item,
+  playing,
   favorite,
   onPlay,
+  onPlayNext,
   onFavorite,
 }: {
   item: CatalogTrack;
+  playing: boolean;
   favorite: boolean;
   onPlay: () => void;
+  onPlayNext: () => void;
   onFavorite: () => void;
 }) {
   const canPlay = item.streamable && !item.explicit;
+  const title = displayTrackTitle(item.title);
   return (
-    <div className="catalog-home-card">
-      <button className="track-card" disabled={!canPlay} title={canPlay ? `Play ${item.title}` : 'Not streamable'} onClick={onPlay}>
+    <div className={`catalog-home-card${playing ? ' is-playing' : ''}`}>
+      <button className="track-card" disabled={!canPlay} title={canPlay ? `Play ${title}` : 'Not streamable'} onClick={onPlay}>
         <div className="tc-art">
           {item.artwork ? <img src={item.artwork} alt="" loading="lazy" /> : <Music2 size={22} />}
+          {playing && (
+            <span className="tc-playing-eq"><LiveEqualizer playing size="sm" /></span>
+          )}
           {canPlay && <span className="tc-play"><Play size={16} fill="currentColor" /></span>}
         </div>
-        <div className="tc-title">{item.title}</div>
+        <div className="tc-title" title={title}>{title}</div>
         <div className="tc-artist">{item.artist}</div>
         <div className="catalog-card-facts">{[formatCatalogDuration(item.duration), ...item.genres.slice(0, 2)].filter(Boolean).join(' · ')}</div>
       </button>
+      {canPlay && (
+        <button
+          className="catalog-playnext"
+          aria-label={`Play ${title} next`}
+          title="Play next"
+          onClick={onPlayNext}
+        >
+          <ListPlus size={14} />
+        </button>
+      )}
       <button
         className={`catalog-favorite${favorite ? ' on' : ''}`}
-        aria-label={favorite ? `Remove ${item.title} from favorites` : `Add ${item.title} to favorites`}
+        aria-label={favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}
         aria-pressed={favorite}
         onClick={onFavorite}
       >

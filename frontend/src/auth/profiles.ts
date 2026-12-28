@@ -126,10 +126,19 @@ export async function loginProfile(phone: string, pin: string): Promise<AuthUser
 }
 
 export async function signOut(): Promise<void> {
-  try {
-    await apiFetch('/api/v1/auth/logout', { method: 'POST' });
-  } catch {
-    // Clear client state regardless
+  // Retry once: if the request never reaches the server, the session cookie
+  // stays valid and a refresh would silently sign the user back in.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await apiFetch('/api/v1/auth/logout', { method: 'POST' });
+      break;
+    } catch {
+      if (attempt === 1) {
+        // Clear client state regardless; the server session expires on its own.
+      } else {
+        await new Promise((resolve) => window.setTimeout(resolve, 600));
+      }
+    }
   }
   activeAuthUser = null;
   setCsrfToken(null);

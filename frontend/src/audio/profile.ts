@@ -29,9 +29,13 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
  * Offline song analysis: decodes audio and computes a reusable profile.
  * Runs chunked so the UI never blocks; safe to call fire-and-forget.
  */
-export async function analyzeAudio(url: string, onProgress?: (p: number) => void): Promise<SongProfile | null> {
+export async function analyzeAudio(
+  url: string,
+  onProgress?: (p: number) => void,
+  withCredentials = false,
+): Promise<SongProfile | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, withCredentials ? { credentials: 'include' } : undefined);
     if (!res.ok) return null;
     const ab = await res.arrayBuffer();
     // decode on a throwaway context

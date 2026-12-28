@@ -3,7 +3,39 @@ import { analyzeAudio, type SongProfile } from './profile';
 
 type Listener = (s: AudioState) => void;
 
+interface UploadPlaybackEntry {
+  url: string;
+  direct: boolean;
+  expiresAt: number;
+}
+
 const FFT_SIZE = 2048;
+const UPLOAD_AUDIO_RE = /\/api(?:\/v1)?\/uploads\/([^/]+)\/audio(?:\?|$)/;
+
+function normalizeHref(url: string): string {
+  if (!url) return '';
+  try {
+    return typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
+  } catch {
+    return url;
+  }
+}
+
+function appendProxyQuery(url: string): string {
+  try {
+    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.href : 'http://localhost');
+    parsed.searchParams.set('proxy', '1');
+    return parsed.toString();
+  } catch {
+    return url.includes('?') ? `${url}&proxy=1` : `${url}?proxy=1`;
+  }
+}
+
+function playbackResolverUrl(uploadAudioUrl: string): string | null {
+  if (!UPLOAD_AUDIO_RE.test(uploadAudioUrl)) return null;
+  const idx = uploadAudioUrl.indexOf('/audio');
+  return idx >= 0 ? `${uploadAudioUrl.slice(0, idx)}/playback` : null;
+}
 
 /**
  * AudioEngine owns a single HTMLAudioElement plus a WebAudio analysis chain
@@ -34,14 +66,42 @@ class AudioEngine {
   private motionSpeed = 1;
   private motionIntensity = 0.6;
 
+  private logicalUrl = '';
+  private resolvedUrl = '';
+  private resolvedDirect = false;
+  private loadGeneration = 0;
+  private wantPlaying = false;
+  private retriedCurrent = false;
+  private playbackError: string | null = null;
+  private analyzeTimer = 0;
+  private uploadCache = new Map<string, UploadPlaybackEntry>();
+  private pendingUploadLookups = new Map<string, Promise<UploadPlaybackEntry | null>>();
+
   constructor() {
     this.audio = new Audio();
     this.audio.preload = 'metadata';
     this.audio.crossOrigin = 'anonymous';
-    this.audio.addEventListener('ended', () => this.emit());
-    this.audio.addEventListener('loadedmetadata', () => this.emit());
+    this.audio.addEventListener('ended', () => {
+      this.wantPlaying = false;
+      this.emit();
+    });
+    this.audio.addEventListener('loadedmetadata', () => {
+      this.playbackError = null;
+      this.emit();
+    });
+    this.audio.addEventListener('canplay', () => {
+      this.playbackError = null;
+      this.emit();
+    });
+    this.audio.addEventListener('playing', () => {
+      this.playbackError = null;
+      this.scheduleAnalyze();
+      this.emit();
+    });
     this.audio.addEventListener('seeked', () => this.emit());
-    this.audio.addEventListener('error', () => this.emit());
+    this.audio.addEventListener('error', () => {
+      void this.handleMediaError();
+    });
     if (import.meta.env.DEV) (window as unknown as { __swAudio?: AudioEngine }).__swAudio = this;
   }
 
@@ -63,12 +123,18 @@ class AudioEngine {
       levelHistory: [],
       motionSpeed: 1,
       motionIntensity: 0.6,
+      error: null,
     };
+  }
+
+  /** Must be called synchronously inside a user gesture to satisfy browser autoplay rules. */
+  unlock() {
+    this.ensureGraph();
   }
 
   ensureGraph() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
       return;
     }
     try {
@@ -87,18 +153,181 @@ class AudioEngine {
     }
   }
 
+  isCurrentSrc(url: string): boolean {
+    if (!url || !url.trim()) return false;
+    if (this.audio.error) return false;
+    if (!this.logicalUrl) return false;
+    return normalizeHref(this.logicalUrl) === normalizeHref(url);
+  }
+
+  warmSrc(url: string) {
+    if (!url || !UPLOAD_AUDIO_RE.test(url)) return;
+    void this.resolveUploadTarget(url);
+  }
+
+  /** Swap the logical URL after a background upload completes without interrupting active playback. */
+  promoteSrc(fromLocalUrl: string, toCloudUrl: string) {
+    if (!fromLocalUrl || !toCloudUrl) return;
+    if (this.isCurrentSrc(fromLocalUrl)) {
+      this.logicalUrl = toCloudUrl;
+      this.warmSrc(toCloudUrl);
+    }
+  }
+
   setSrc(url: string) {
-    this.audio.crossOrigin = url.includes('/api/v1/uploads/') ? 'use-credentials' : 'anonymous';
-    this.audio.src = url;
-    this.audio.load();
+    const gen = ++this.loadGeneration;
+    this.logicalUrl = url;
+    this.retriedCurrent = false;
+    this.playbackError = null;
+    if (this.analyzeTimer) {
+      clearTimeout(this.analyzeTimer);
+      this.analyzeTimer = 0;
+    }
     this.resetAnalysis();
     this.profile = null;
     this.profileUrl = null;
+
+    if (!url || !url.trim()) {
+      this.resolvedUrl = '';
+      this.resolvedDirect = false;
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+      this.emit();
+      return;
+    }
+
+    const cached = UPLOAD_AUDIO_RE.test(url) ? this.getCachedUploadTarget(url) : null;
+    if (cached) {
+      this.applyAudioElementSource(cached.url, cached.direct ? 'anonymous' : 'use-credentials', cached.direct);
+      return;
+    }
+
+    const initialCors: 'anonymous' | 'use-credentials' | null = UPLOAD_AUDIO_RE.test(url)
+      ? 'use-credentials'
+      : url.startsWith('blob:') || url.startsWith('data:')
+        ? null
+        : 'anonymous';
+    this.applyAudioElementSource(url, initialCors, false);
+
+    if (UPLOAD_AUDIO_RE.test(url)) {
+      void this.resolveUploadTarget(url).then((target) => {
+        if (!target || gen !== this.loadGeneration || this.logicalUrl !== url) return;
+        if (target.direct && this.resolvedUrl !== target.url) {
+          const shouldResume = this.wantPlaying && (this.audio.paused || this.audio.currentTime === 0);
+          if (this.audio.paused || this.audio.error) {
+            this.applyAudioElementSource(target.url, 'anonymous', true);
+            if (shouldResume) void this.attemptAudioPlay(gen);
+          }
+        }
+      });
+    }
+  }
+
+  private applyAudioElementSource(url: string, cors: 'anonymous' | 'use-credentials' | null, direct: boolean) {
+    this.resolvedUrl = url;
+    this.resolvedDirect = direct;
+    if (cors) this.audio.crossOrigin = cors;
+    else this.audio.removeAttribute('crossorigin');
+    this.audio.src = url;
+    this.audio.load();
     this.emit();
-    this.analyzeTrack(url);
+  }
+
+  private getCachedUploadTarget(logicalUrl: string): UploadPlaybackEntry | null {
+    const entry = this.uploadCache.get(logicalUrl);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      this.uploadCache.delete(logicalUrl);
+      return null;
+    }
+    return entry;
+  }
+
+  private async resolveUploadTarget(logicalUrl: string, forceRefresh = false): Promise<UploadPlaybackEntry | null> {
+    if (!forceRefresh) {
+      const cached = this.getCachedUploadTarget(logicalUrl);
+      if (cached) return cached;
+      const inflight = this.pendingUploadLookups.get(logicalUrl);
+      if (inflight) return inflight;
+    }
+    const resolverUrl = playbackResolverUrl(logicalUrl);
+    if (!resolverUrl) return null;
+
+    const work = (async (): Promise<UploadPlaybackEntry | null> => {
+      try {
+        const res = await fetch(resolverUrl, {
+          headers: { Accept: 'application/json' },
+          credentials: 'include',
+        });
+        if (!res.ok) return null;
+        const payload = await res.json() as { url?: string; direct?: boolean };
+        if (typeof payload.url !== 'string' || !payload.url) return null;
+        const entry: UploadPlaybackEntry = {
+          url: payload.url,
+          direct: payload.direct === true,
+          expiresAt: Date.now() + 45 * 60 * 1000,
+        };
+        this.uploadCache.set(logicalUrl, entry);
+        return entry;
+      } catch {
+        return null;
+      } finally {
+        this.pendingUploadLookups.delete(logicalUrl);
+      }
+    })();
+    this.pendingUploadLookups.set(logicalUrl, work);
+    return work;
+  }
+
+  private async handleMediaError() {
+    const gen = this.loadGeneration;
+    const logical = this.logicalUrl;
+    if (!logical) {
+      this.emit();
+      return;
+    }
+    if (!this.retriedCurrent) {
+      this.retriedCurrent = true;
+      if (UPLOAD_AUDIO_RE.test(logical)) {
+        this.uploadCache.delete(logical);
+        const fresh = await this.resolveUploadTarget(logical, true);
+        if (gen !== this.loadGeneration) return;
+        if (fresh && fresh.direct && this.resolvedUrl !== fresh.url) {
+          this.applyAudioElementSource(fresh.url, 'anonymous', true);
+          if (this.wantPlaying) await this.attemptAudioPlay(gen);
+          return;
+        }
+        const proxyUrl = appendProxyQuery(logical);
+        if (this.resolvedUrl !== proxyUrl) {
+          this.applyAudioElementSource(proxyUrl, 'use-credentials', false);
+          if (this.wantPlaying) await this.attemptAudioPlay(gen);
+          return;
+        }
+      } else {
+        // Retry external / catalog stream once in case of transient upstream hiccup
+        const cors: 'anonymous' | null = logical.startsWith('blob:') || logical.startsWith('data:') ? null : 'anonymous';
+        this.applyAudioElementSource(logical, cors, false);
+        if (this.wantPlaying) await this.attemptAudioPlay(gen);
+        return;
+      }
+    }
+    this.wantPlaying = false;
+    this.playbackError = 'Unable to play this track right now.';
+    this.emit();
   }
 
   reset() {
+    this.loadGeneration += 1;
+    this.wantPlaying = false;
+    this.logicalUrl = '';
+    this.resolvedUrl = '';
+    this.resolvedDirect = false;
+    this.playbackError = null;
+    if (this.analyzeTimer) {
+      clearTimeout(this.analyzeTimer);
+      this.analyzeTimer = 0;
+    }
     this.audio.pause();
     this.audio.removeAttribute('src');
     this.audio.load();
@@ -113,10 +342,23 @@ class AudioEngine {
     this.emit();
   }
 
-  private analyzeTrack(url: string) {
+  private scheduleAnalyze() {
+    const targetUrl = this.resolvedUrl || this.logicalUrl;
+    if (!targetUrl || this.profileUrl === targetUrl) return;
+    if (this.analyzeTimer) clearTimeout(this.analyzeTimer);
+    const gen = this.loadGeneration;
+    const withCreds = !this.resolvedDirect && UPLOAD_AUDIO_RE.test(targetUrl);
+    this.analyzeTimer = window.setTimeout(() => {
+      this.analyzeTimer = 0;
+      if (gen !== this.loadGeneration || this.audio.paused) return;
+      this.analyzeTrack(targetUrl, withCreds);
+    }, 1500);
+  }
+
+  private analyzeTrack(url: string, withCredentials: boolean) {
     if (this.profileUrl === url) return;
     this.profileUrl = url;
-    void analyzeAudio(url).then((p) => {
+    void analyzeAudio(url, undefined, withCredentials).then((p) => {
       // ignore stale results if the track changed mid-analysis
       if (this.profileUrl === url) {
         this.profile = p;
@@ -133,14 +375,42 @@ class AudioEngine {
     return this.profile;
   }
 
+  private async attemptAudioPlay(gen: number) {
+    try {
+      await this.audio.play();
+      if (gen === this.loadGeneration) {
+        this.playbackError = null;
+        this.emit();
+      }
+    } catch (error) {
+      if (gen !== this.loadGeneration) return;
+      const name = error instanceof Error ? error.name : '';
+      if (name === 'AbortError') return;
+      if (name === 'NotAllowedError') {
+        this.wantPlaying = false;
+        this.playbackError = 'Tap Play to start audio.';
+        this.emit();
+        return;
+      }
+      if (this.audio.error) {
+        await this.handleMediaError();
+      } else {
+        this.emit();
+      }
+    }
+  }
+
   play() {
+    this.wantPlaying = true;
+    this.playbackError = null;
     this.ensureGraph();
-    void this.audio.play().catch(() => this.emit());
+    void this.attemptAudioPlay(this.loadGeneration);
     this.startLoop();
     this.emit();
   }
 
   pause() {
+    this.wantPlaying = false;
     this.audio.pause();
     this.emit();
   }
@@ -191,6 +461,7 @@ class AudioEngine {
       time: Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : this.snap.time,
       duration: Number.isFinite(this.audio.duration) ? this.audio.duration : this.snap.duration,
       volume: this.audio.volume,
+      error: this.playbackError,
     };
     for (const l of this.listeners) l(this.snap);
   }

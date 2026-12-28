@@ -53,6 +53,12 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
 
   if (!response.ok) {
+    // A 401 on a non-auth endpoint means the session cookie expired or was
+    // revoked. Notify the auth gate so it can re-verify via /auth/me instead
+    // of leaving the app in a broken half-authenticated state.
+    if (response.status === 401 && typeof window !== 'undefined' && !path.includes('/auth/')) {
+      window.dispatchEvent(new Event('sw:sessionexpired'));
+    }
     const err = body as { error?: string };
     throw new Error(err.error || `API request failed (${response.status})`);
   }

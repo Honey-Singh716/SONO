@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Disc3, Heart, Music2, Play, User } from 'lucide-react';
+import { ArrowLeft, Disc3, Heart, ListPlus, Music2, Play, User } from 'lucide-react';
 import { usePlayer } from '../state/PlayerContext';
+import { LiveEqualizer } from '../components/MotionEffects';
+import { displayTrackTitle } from '../lib/trackTitle';
 import { formatCatalogDuration, getCatalogEntity, getCatalogEntityTracks, toPlayerTrack, type CatalogEntity, type CatalogTrack } from '../lib/catalog';
 import type { Track } from '../types';
 
@@ -10,33 +12,51 @@ const EMPTY_CATALOG_TRACKS: CatalogTrack[] = [];
 function Row({
   t,
   onPlay,
+  onPlayNext,
   onFavorite,
+  playing,
   favorite,
   disabled = false,
 }: {
   t: Track;
   onPlay: () => void;
+  onPlayNext: () => void;
   onFavorite: () => void;
+  playing: boolean;
   favorite: boolean;
   disabled?: boolean;
 }) {
+  const title = displayTrackTitle(t.title);
   return (
-    <div className="lib-card">
+    <div className={`lib-card${playing ? ' is-playing' : ''}`}>
       <button className="lib-art" onClick={onPlay} disabled={disabled}>
         {t.artwork ? <img src={t.artwork} alt="" /> : <Music2 size={22} />}
+        {playing && <span className="tc-playing-eq"><LiveEqualizer playing size="sm" /></span>}
         <span className="tc-play"><Play size={16} fill="currentColor" /></span>
       </button>
       <div className="lib-meta">
         <div className="catalog-search-title">
-          <div className="lib-title">{t.title}</div>
-          <button
-            className={`catalog-favorite-inline${favorite ? ' on' : ''}`}
-            aria-label={favorite ? `Remove ${t.title} from favorites` : `Add ${t.title} to favorites`}
-            aria-pressed={favorite}
-            onClick={onFavorite}
-          >
-            <Heart size={15} fill={favorite ? 'currentColor' : 'none'} />
-          </button>
+          <div className="lib-title" title={title}>{title}</div>
+          <div className="catalog-row-actions">
+            {!disabled && (
+              <button
+                className="catalog-favorite-inline"
+                aria-label={`Play ${title} next`}
+                title="Play next"
+                onClick={onPlayNext}
+              >
+                <ListPlus size={14} />
+              </button>
+            )}
+            <button
+              className={`catalog-favorite-inline${favorite ? ' on' : ''}`}
+              aria-label={favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}
+              aria-pressed={favorite}
+              onClick={onFavorite}
+            >
+              <Heart size={15} fill={favorite ? 'currentColor' : 'none'} />
+            </button>
+          </div>
         </div>
         <div className="lib-artist">{t.artist}{t.album ? ` · ${t.album}` : ''}{t.duration ? ` · ${formatCatalogDuration(t.duration)}` : ''}</div>
       </div>
@@ -46,7 +66,7 @@ function Row({
 
 export function ArtistPage() {
   const { name } = useParams();
-  const { tracks, playQueue, toggleFavorite, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
+  const { tracks, current, audio, playQueue, playNextTrack, toggleFavorite, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
   const routeValue = decodeParam(name ?? '');
   const remote = isCatalogId(routeValue);
   const [remoteState, setRemoteState] = useState<{
@@ -108,8 +128,10 @@ export function ArtistPage() {
           <Row
             key={t.id}
             t={t}
+            playing={current?.id === t.id && audio.playing}
             favorite={remote ? isCatalogFavorite(t.id) : !!t.favorite}
             onFavorite={() => remote ? toggleCatalogFavorite(t.id) : toggleFavorite(t.id)}
+            onPlayNext={() => playNextTrack(t)}
             disabled={remote && (!remoteItems[index]?.streamable || !!remoteItems[index]?.explicit)}
             onPlay={() => remote
               ? playQueue(remoteTracks.filter((_, i) => remoteItems[i]?.streamable && !remoteItems[i]?.explicit), remoteItems.slice(0, index).filter((item) => item.streamable && !item.explicit).length)
@@ -142,7 +164,7 @@ export function ArtistPage() {
 
 export function AlbumPage() {
   const { name } = useParams();
-  const { tracks, playQueue, toggleFavorite, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
+  const { tracks, current, audio, playQueue, playNextTrack, toggleFavorite, isCatalogFavorite, toggleCatalogFavorite } = usePlayer();
   const routeValue = decodeParam(name ?? '');
   const remote = isCatalogId(routeValue);
   const [remoteState, setRemoteState] = useState<{
@@ -207,8 +229,10 @@ export function AlbumPage() {
           <Row
             key={t.id}
             t={t}
+            playing={current?.id === t.id && audio.playing}
             favorite={remote ? isCatalogFavorite(t.id) : !!t.favorite}
             onFavorite={() => remote ? toggleCatalogFavorite(t.id) : toggleFavorite(t.id)}
+            onPlayNext={() => playNextTrack(t)}
             disabled={remote && (!remoteItems[index]?.streamable || !!remoteItems[index]?.explicit)}
             onPlay={() => remote
               ? playQueue(remoteTracks.filter((_, i) => remoteItems[i]?.streamable && !remoteItems[i]?.explicit), remoteItems.slice(0, index).filter((item) => item.streamable && !item.explicit).length)

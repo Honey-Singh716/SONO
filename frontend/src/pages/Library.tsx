@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Grid2X2, Heart, ListMusic, Music2, Play, Plus, Search, Trash2, List, User, Disc3 } from 'lucide-react';
+import { Grid2X2, Heart, ListMusic, ListPlus, Music2, Play, Plus, Search, Trash2, List, User, Disc3 } from 'lucide-react';
 import { usePlayer } from '../state/PlayerContext';
+import { LiveEqualizer } from '../components/MotionEffects';
+import { displayTrackTitle } from '../lib/trackTitle';
 import type { Track } from '../types';
 
 type LibraryView = 'all' | 'songs' | 'playlists' | 'albums' | 'artists' | 'liked' | 'recent' | 'uploads';
@@ -11,7 +13,7 @@ export default function Library() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const {
-    tracks, catalogTracks, playlists, recentIds, getTrack, playTrack, playQueue,
+    tracks, catalogTracks, playlists, recentIds, current, audio, getTrack, playTrack, playQueue, playNextTrack,
     toggleFavorite, toggleCatalogFavorite, isCatalogFavorite, removeTrack,
     addPlaylist, addToPlaylist, deletePlaylist, togglePlaylistFavorite,
   } = usePlayer();
@@ -21,16 +23,23 @@ export default function Library() {
   const [sort, setSort] = useState<'title' | 'artist' | 'recent'>('recent');
   const [listMode, setListMode] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [plMenuTrackId, setPlMenuTrackId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 
   const setLibraryView = (next: LibraryView) => {
     setParams(next === 'all' ? {} : { view: next }, { replace: true });
   };
-  const liked = useMemo(() => [
-    ...tracks.filter((track) => track.favorite),
-    ...catalogTracks.filter((track) => isCatalogFavorite(track.id)),
-  ], [catalogTracks, isCatalogFavorite, tracks]);
+  const liked = useMemo(() => {
+    const byId = new Map<string, Track>();
+    for (const track of tracks) {
+      if (track.favorite) byId.set(track.id, track);
+    }
+    for (const track of catalogTracks) {
+      if (isCatalogFavorite(track.id) && !byId.has(track.id)) byId.set(track.id, track);
+    }
+    return [...byId.values()];
+  }, [catalogTracks, isCatalogFavorite, tracks]);
   const recent = recentIds.map(getTrack).filter((track): track is Track => !!track);
   const uploads = tracks.filter((track) => track.source === 'upload');
   const sourceTracks = view === 'liked' ? liked
@@ -61,7 +70,9 @@ export default function Library() {
         <div>
           <p className="eyebrow">Your collection</p>
           <h1 className="page-title">Your Library</h1>
-          <p className="page-sub">{tracks.length} songs · {playlists.length} playlists</p>
+          <p className="page-sub">
+            {tracks.length} {tracks.length === 1 ? 'song' : 'songs'} · {playlists.length} {playlists.length === 1 ? 'playlist' : 'playlists'}
+          </p>
         </div>
         <button className="primary" onClick={() => setCreateOpen(true)}><Plus size={14} /> New playlist</button>
       </header>
@@ -117,7 +128,7 @@ export default function Library() {
                 </Link>
                 <Link to={`/playlist/${playlist.id}`} className="playlist-library-title">
                   <span className="lib-title">{playlist.name}</span>
-                  <span className="lib-artist">{playlistTracks.length} songs</span>
+                  <span className="lib-artist">{playlistTracks.length} {playlistTracks.length === 1 ? 'song' : 'songs'}</span>
                 </Link>
                 <div className="lib-actions">
                   <button className={playlist.favorite ? 'on' : ''} aria-label={`Favorite ${playlist.name}`} onClick={() => togglePlaylistFavorite(playlist.id)}>
@@ -161,38 +172,72 @@ export default function Library() {
             </div>
           )}
           <div className={`lib-grid${listMode ? ' library-list-view' : ''}`}>
-            {filteredTracks.map((track) => (
-              <article className="lib-card library-track-card" key={track.id}>
-                <button className="lib-art" onClick={() => playTrack(track, filteredTracks)} aria-label={`Play ${track.title}`}>
-                  {track.artwork ? <img src={track.artwork} alt="" /> : <Music2 size={22} />}
-                  <span className="tc-play"><Play size={16} fill="currentColor" /></span>
-                </button>
-                <div className="lib-meta">
-                  <div className="lib-title">{track.title}</div>
-                  <Link className="lib-artist" to={`/artist/${encodeURIComponent(track.artist)}`}>{track.artist}</Link>
-                  {track.album && <Link className="lib-artist" to={`/album/${encodeURIComponent(track.album)}`}>{track.album}</Link>}
-                </div>
-                <div className="lib-actions">
-                  <button
-                    className={track.favorite || isCatalogFavorite(track.id) ? 'on' : ''}
-                    aria-label={`Like ${track.title}`}
-                    onClick={() => track.source === 'library' ? toggleCatalogFavorite(track.id) : toggleFavorite(track.id)}
-                  >
-                    <Heart size={14} fill={track.favorite || isCatalogFavorite(track.id) ? 'currentColor' : 'none'} />
+            {filteredTracks.map((track) => {
+              const title = displayTrackTitle(track.title);
+              const playing = current?.id === track.id && audio.playing;
+              const likedTrack = !!(track.favorite || isCatalogFavorite(track.id));
+              const plOpen = plMenuTrackId === track.id;
+              return (
+                <article className={`lib-card library-track-card${playing ? ' is-playing' : ''}`} key={track.id}>
+                  <button className="lib-art" onClick={() => playTrack(track, filteredTracks)} aria-label={`Play ${title}`}>
+                    {track.artwork ? <img src={track.artwork} alt="" /> : <Music2 size={22} />}
+                    {playing && <span className="tc-playing-eq"><LiveEqualizer playing size="sm" /></span>}
+                    <span className="tc-play"><Play size={16} fill="currentColor" /></span>
                   </button>
-                  {playlists.length > 0 && (
-                    <select aria-label={`Add ${track.title} to playlist`} defaultValue="" onChange={(event) => {
-                      if (event.target.value) addToPlaylist(event.target.value, [track.id]);
-                      event.target.value = '';
-                    }}>
-                      <option value="">Add to playlist</option>
-                      {playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
-                    </select>
-                  )}
-                  {track.source === 'upload' && <button title="Remove from library" onClick={() => removeTrack(track.id)}><Trash2 size={14} /></button>}
-                </div>
-              </article>
-            ))}
+                  <div className="lib-meta">
+                    <div className="lib-title" title={title}>{title}</div>
+                    <Link className="lib-artist" to={`/artist/${encodeURIComponent(track.artist)}`}>{track.artist}</Link>
+                    {track.album && <Link className="lib-artist" to={`/album/${encodeURIComponent(track.album)}`}>{track.album}</Link>}
+                  </div>
+                  <div className="lib-actions">
+                    <button
+                      className={likedTrack ? 'on' : ''}
+                      aria-label={`Like ${title}`}
+                      onClick={() => track.source === 'library' ? toggleCatalogFavorite(track.id) : toggleFavorite(track.id)}
+                    >
+                      <Heart size={14} fill={likedTrack ? 'currentColor' : 'none'} />
+                    </button>
+                    <button title="Play next" aria-label={`Play ${title} next`} onClick={() => playNextTrack(track)}>
+                      <Play size={13} />
+                    </button>
+                    {playlists.length > 0 && (
+                      <div className="lib-pl-wrap">
+                        <button
+                          type="button"
+                          title="Add to playlist"
+                          aria-label={`Add ${title} to playlist`}
+                          aria-expanded={plOpen}
+                          onClick={() => setPlMenuTrackId((prev) => (prev === track.id ? null : track.id))}
+                        >
+                          <ListPlus size={14} />
+                        </button>
+                        {plOpen && (
+                          <div className="lib-pl-menu" role="menu">
+                            {playlists.map((playlist) => (
+                              <button
+                                key={playlist.id}
+                                type="button"
+                                onClick={() => {
+                                  addToPlaylist(playlist.id, [track.id]);
+                                  setPlMenuTrackId(null);
+                                }}
+                              >
+                                {playlist.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {track.source === 'upload' && (
+                      <button title="Remove from library" aria-label={`Remove ${title}`} onClick={() => removeTrack(track.id)}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
             {!filteredTracks.length && <p className="dim">Nothing here yet. Search for music or upload tracks to your library.</p>}
           </div>
         </>

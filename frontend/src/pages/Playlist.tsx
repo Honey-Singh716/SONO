@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowLeft, ArrowUp, Heart, ImagePlus, ListMusic, Music2, Play, Search, Shuffle, Trash2 } from 'lucide-react';
 import { usePlayer } from '../state/PlayerContext';
+import { compressArtworkDataUrl } from '../lib/media';
+import { displayTrackTitle } from '../lib/trackTitle';
 import type { Track } from '../types';
 
 export default function PlaylistPage() {
@@ -10,6 +12,7 @@ export default function PlaylistPage() {
   const {
     playlists,
     tracks,
+    catalogTracks,
     current,
     getTrack,
     playQueue,
@@ -37,12 +40,15 @@ export default function PlaylistPage() {
       value.toLowerCase().includes(searchWithin.trim().toLowerCase()),
     ),
   );
-  const addableTracks = tracks.filter((track) =>
-    !playlist?.trackIds.includes(track.id)
-    && [track.title, track.artist, track.album ?? ''].some((value) =>
-      value.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
-  );
+  const addableTracks = useMemo(() => {
+    const combined = [...tracks, ...catalogTracks.filter((c) => !tracks.some((t) => t.id === c.id))];
+    return combined.filter((track) =>
+      !playlist?.trackIds.includes(track.id)
+      && [track.title, track.artist, track.album ?? ''].some((value) =>
+        value.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+    );
+  }, [tracks, catalogTracks, playlist?.trackIds, query]);
   const totalDuration = playlistTracks.reduce((sum, track) => sum + (track.duration ?? 0), 0);
   const artwork = playlist?.artwork || playlistTracks.find((track) => track.artwork)?.artwork;
 
@@ -68,12 +74,7 @@ export default function PlaylistPage() {
   };
   const setArtwork = async (file: File | undefined) => {
     if (!file || !file.type.startsWith('image/')) return;
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error ?? new Error('Unable to read artwork file.'));
-      reader.readAsDataURL(file);
-    });
+    const dataUrl = await compressArtworkDataUrl(file, 640, 0.84);
     updatePlaylist(playlist.id, { artwork: dataUrl });
   };
 
@@ -101,7 +102,9 @@ export default function PlaylistPage() {
             <>
               <h1 className="page-title">{playlist.name}</h1>
               {playlist.description && <p className="page-sub">{playlist.description}</p>}
-              <p className="playlist-facts">{playlistTracks.length} songs{totalDuration > 0 ? ` · ${formatDuration(totalDuration)}` : ''}</p>
+              <p className="playlist-facts">
+                {playlistTracks.length} {playlistTracks.length === 1 ? 'song' : 'songs'}{totalDuration > 0 ? ` · ${formatDuration(totalDuration)}` : ''}
+              </p>
             </>
           )}
         </div>
@@ -154,7 +157,7 @@ export default function PlaylistPage() {
               <button className="playlist-track-main" onClick={() => playQueue(playlistTracks, playlistTracks.findIndex((item) => item.id === track.id))}>
                 {track.artwork ? <img src={track.artwork} alt="" /> : <span className="playlist-track-placeholder"><Music2 size={18} /></span>}
                 <span className="playlist-track-copy">
-                  <span className="lib-title">{track.title}</span>
+                  <span className="lib-title">{displayTrackTitle(track.title)}</span>
                   <span className="lib-artist">{track.artist}{track.album ? ` · ${track.album}` : ''}</span>
                 </span>
               </button>
@@ -186,7 +189,7 @@ export default function PlaylistPage() {
           </label>
           {addableTracks.map((track) => (
             <div className="playlist-add-row" key={track.id}>
-              <span>{track.title} <small>{track.artist}</small></span>
+              <span>{displayTrackTitle(track.title)} <small>{track.artist}</small></span>
               <button className="ghost" onClick={() => addToPlaylist(playlist.id, [track.id])}>Add</button>
             </div>
           ))}
