@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 # Audio file and Whisper model
-AUDIO_FILE = Path("audio3.mp3")
+AUDIO_FILE = Path("your_audio.mp3")
 MODEL = "small"
 
 

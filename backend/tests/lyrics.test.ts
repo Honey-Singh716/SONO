@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 
 const audioDirectory = resolve(tmpdir(), `songwrap-lyrics-test-${process.pid}`);
@@ -62,11 +62,17 @@ test('upload transcription requires explicit consent and rejects provider tracks
   );
 });
 
-test('local whisper accepts arbitrary models and blocks CLI flag injection', () => {
+test('local whisper accepts safe models, confines custom paths, and blocks injection', () => {
   assert.equal(sanitizeLocalModelName('small'), 'small');
   assert.equal(sanitizeLocalModelName('large-v3'), 'large-v3');
-  assert.equal(sanitizeLocalModelName('C:\\models\\custom.pt'), 'C:\\models\\custom.pt');
+  // Arbitrary paths outside the Whisper model dirs are rejected (torch.load risk).
+  assert.throws(() => sanitizeLocalModelName('C:\\models\\custom.pt'));
+  assert.throws(() => sanitizeLocalModelName('..\\..\\Windows\\system32\\x.pt'));
+  // A .pt inside the Whisper cache dir is allowed.
+  const inside = join(homedir(), '.cache', 'whisper', 'custom-finetune.pt');
+  assert.equal(sanitizeLocalModelName(inside), inside);
   assert.throws(() => sanitizeLocalModelName('--help'));
+  assert.throws(() => sanitizeLocalModelName('not a model'));
   const caps = getTranscriptionCapabilities();
   assert.equal(typeof caps.mode, 'string');
   assert.ok(Array.isArray(listDownloadedWhisperModels()));

@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:c
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../../config/env.ts';
 
@@ -59,12 +59,31 @@ export function listDownloadedWhisperModels(): string[] {
   return [...models].sort();
 }
 
+const SAFE_MODEL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
+
+function whisperModelRoots(): string[] {
+  return [
+    config.localWhisperModelsDir,
+    resolve(homedir(), '.cache', 'whisper'),
+  ].filter(Boolean).map((dir) => resolve(dir));
+}
+
 export function sanitizeLocalModelName(rawModel: string | undefined): string {
   const model = (rawModel ?? '').trim() || config.localWhisperModel || 'small';
   if (model.startsWith('-') || model.length > 200 || /[\r\n\0]/.test(model)) {
     throw new Error('Invalid local Whisper model specification.');
   }
-  return model;
+  // Bare model names ("small", "large-v3") are safe — whisper resolves them
+  // against its own registry/cache. Anything path-like is only allowed when
+  // it resolves inside a Whisper model directory, because load_model() will
+  // torch.load() arbitrary paths (pickle deserialization risk).
+  if (SAFE_MODEL_NAME.test(model)) return model;
+  const resolved = resolve(model);
+  const inside = whisperModelRoots().some(
+    (root) => resolved === root || resolved.startsWith(root + sep),
+  );
+  if (inside && resolved.toLowerCase().endsWith('.pt')) return resolved;
+  throw new Error('Invalid local Whisper model specification.');
 }
 
 export function runLocalWhisper(

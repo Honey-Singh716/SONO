@@ -120,7 +120,8 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
 
   useEffect(() => {
     if (
-      !currentTrackId
+      transcribing
+      || !currentTrackId
       || (currentSource !== 'upload' && !(currentSource === 'library' && current?.provider))
       || currentHasLyrics
     ) return;
@@ -163,7 +164,7 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [currentTrackId, currentSource, current?.provider, currentDuration, currentHasLyrics, currentLyricsStatus, updateTrack]);
+  }, [transcribing, currentTrackId, currentSource, current?.provider, currentDuration, currentHasLyrics, currentLyricsStatus, updateTrack]);
 
   const lines = current?.lyrics ?? EMPTY_LYRIC_LINES;
   const curIdx = useMemo(() => lineAtTime(lines, audio.time), [lines, audio.time]);
@@ -295,7 +296,11 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
         await submitCatalogTranscription(current, transcriptionConsent, modelParam);
       }
       let firstCheck = true;
+      const deadline = Date.now() + 20 * 60_000;
       while (!controller.signal.aborted) {
+        if (Date.now() > deadline) {
+          throw new Error('Transcription is taking too long. Please try again.');
+        }
         if (!firstCheck) {
           await new Promise((resolve) => window.setTimeout(resolve, 750));
         }
@@ -315,7 +320,9 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
           return;
         }
         if (jobStatus === 'failed' || jobStatus === 'unavailable') {
-          throw new Error(status.job?.error || 'Could not detect clear vocals in this track.');
+          const failure = new Error(status.job?.error || 'Could not detect clear vocals in this track.') as Error & { jobStatus?: string };
+          failure.jobStatus = jobStatus;
+          throw failure;
         }
         if (typeof status.job?.progress === 'number' && status.job.progress > 0) {
           setGenPercent(status.job.progress);
@@ -327,7 +334,8 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
       if (!controller.signal.aborted) {
-        updateTrack(current.id, { lyricsStatus: 'unavailable' });
+        const jobStatus = (error as { jobStatus?: string } | null)?.jobStatus;
+        updateTrack(current.id, { lyricsStatus: jobStatus === 'unavailable' ? 'unavailable' : 'failed' });
         setRetryError(error instanceof Error ? error.message : 'Unable to generate lyrics right now.');
       }
     } finally {
@@ -340,7 +348,9 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
     }
   };
 
-  const progressText = friendlyStageLabel(genStage, genPercent);
+  const progressText = !isLocalMode && genStage === 'loading_model'
+    ? 'Sending audio for transcription…'
+    : friendlyStageLabel(genStage, genPercent);
 
   return (
     <motion.div
@@ -462,6 +472,9 @@ export default function LyricsPanel({ onClose, onEdit }: { onClose: () => void; 
                           >Detailed</button>
                         </div>
                       </div>
+                      {quality === 'detailed' && !caps.downloadedModels.includes('medium') && (
+                        <p className="lp-note dim">The Detailed model downloads once on first use (~1.5 GB).</p>
+                      )}
                     </div>
                   ) : (
                     <div className="lp-gen-box">
