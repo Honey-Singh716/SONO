@@ -16,6 +16,42 @@ export const supabaseEnabled = Boolean(config.supabaseUrl && config.supabaseServ
 
 let client: SupabaseClient | null = null;
 
+function isTransientHttpStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+async function resilientSupabaseFetch(
+  input: string | URL | Request,
+  init?: RequestInit,
+): Promise<Response> {
+  const maxAttempts = 3;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const callerAborted = init?.signal?.aborted === true;
+    if (callerAborted) return fetch(input, init);
+    const signal = init?.signal
+      ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)])
+      : AbortSignal.timeout(15_000);
+    try {
+      const response = await fetch(input, { ...init, signal });
+      if (isTransientHttpStatus(response.status) && attempt < maxAttempts - 1) {
+        await response.body?.cancel().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        continue;
+      }
+      return response;
+    } catch (error) {
+      if (init?.signal?.aborted) throw error;
+      lastError = error;
+      if (attempt < maxAttempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        continue;
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Supabase network request failed');
+}
+
 export function getSupabase(): SupabaseClient {
   if (!supabaseEnabled) {
     throw new Error('Supabase is not configured (missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY).');
@@ -23,6 +59,7 @@ export function getSupabase(): SupabaseClient {
   if (!client) {
     client = createClient(config.supabaseUrl, config.supabaseServiceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: resilientSupabaseFetch },
     });
   }
   return client;

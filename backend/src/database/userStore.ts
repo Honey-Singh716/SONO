@@ -1,5 +1,6 @@
 import { config } from '../config/env.ts';
 import { ApiError } from '../utils/http.ts';
+import { logError } from '../utils/logger.ts';
 import { privateDb } from './privateDb.ts';
 import { requireSupabase, supabaseEnabled } from './supabase.ts';
 import type { Playlist, Track, VisualPreset } from '../../../shared/types/index.ts';
@@ -994,6 +995,7 @@ export async function ensureCloudAccount(user: {
     mirroredAccounts.add(cacheKey);
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    logError('supabase', `ensureCloudAccount failed for ${user.id}`, error);
     throw new ApiError(
       503,
       'Cloud library is temporarily unavailable. Please try again later.',
